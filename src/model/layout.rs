@@ -1,8 +1,8 @@
 //! Reparte el texto en renglones y páginas. Todas las medidas son en puntos (1/72 de
 //! pulgada). La pantalla y el PDF usan este mismo resultado, así que siempre coinciden.
 
-use super::fonts::{Face, Glyph, shape};
-use super::text::{Char, LINE_BREAK, Paragraph, Position, Size, Style, Text};
+use super::fonts::{Glyph, face, shape};
+use super::text::{Char, LINE_BREAK, Paragraph, Position, Style, Text};
 use std::ops::Range;
 
 /// Hoja A4.
@@ -34,11 +34,8 @@ pub struct Line {
     /// Letras del párrafo que tiene.
     pub range: Range<usize>,
     pub pieces: Vec<Piece>,
-    /// Su letra más grande, de la que depende el alto.
-    size: Size,
-    pub height: f32,
-    /// Del borde de arriba a la línea de base, sobre la que se apoyan todas las letras.
-    pub ascent: f32,
+    /// Medidas de su letra más alta. Todas se apoyan en la misma línea de base.
+    pub extent: Extent,
     /// Distancia al margen de cada lugar entre letras, incluidas las dos puntas.
     pub stops: Vec<f32>,
     /// Si es el último del párrafo.
@@ -96,14 +93,41 @@ pub struct Layout {
     pages: Vec<usize>,
 }
 
-/// Alto de un renglón con letras de ese tamaño.
-pub fn line_height(size: Size) -> f32 {
-    Face::Regular.metrics().line_height * size.points()
+/// Lo que ocupa una letra, o un renglón, por encima y por debajo de su línea de base.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Extent {
+    pub ascent: f32,
+    /// Incluye el espacio hasta el renglón siguiente.
+    pub descent: f32,
 }
 
-/// Del borde de arriba del renglón a la línea de base.
-pub fn ascent(size: Size) -> f32 {
-    Face::Regular.metrics().ascent * size.points()
+impl Extent {
+    pub fn of(style: Style) -> Self {
+        let metrics = face(style).metrics;
+        Self {
+            ascent: metrics.ascent * style.size.points(),
+            descent: metrics.descent * style.size.points(),
+        }
+    }
+
+    pub fn height(self) -> f32 {
+        self.ascent + self.descent
+    }
+
+    fn max(self, other: Self) -> Self {
+        Self {
+            ascent: self.ascent.max(other.ascent),
+            descent: self.descent.max(other.descent),
+        }
+    }
+
+    /// Recortado para no salirse de otro.
+    pub fn within(self, other: Self) -> Self {
+        Self {
+            ascent: self.ascent.min(other.ascent),
+            descent: self.descent.min(other.descent),
+        }
+    }
 }
 
 impl Layout {
@@ -130,7 +154,7 @@ impl Layout {
         let mut y = 0.0;
         for lines in &self.paragraphs {
             for line in lines {
-                if y > 0.0 && y + line.height > TEXT_HEIGHT + SLACK {
+                if y > 0.0 && y + line.extent.height() > TEXT_HEIGHT + SLACK {
                     self.pages.push(self.places.len());
                     y = 0.0;
                 }
@@ -138,7 +162,7 @@ impl Layout {
                     page: self.pages.len() - 1,
                     y: MARGIN + y,
                 });
-                y += line.height;
+                y += line.extent.height();
             }
             self.before.push(self.places.len());
         }
@@ -193,13 +217,13 @@ impl Layout {
         Point {
             page,
             x: MARGIN + line.x(p.offset),
-            y: y + line.ascent,
+            y: y + line.extent.ascent,
         }
     }
 
-    /// Letra más grande del renglón en el que está.
-    pub fn line_size(&self, p: Position) -> Size {
-        self.line(self.line_of(p)).1.size
+    /// Medidas del renglón en el que está.
+    pub fn line_extent(&self, p: Position) -> Extent {
+        self.line(self.line_of(p)).1.extent
     }
 
     /// El lugar del texto más cercano a un punto.
@@ -284,7 +308,7 @@ fn piece(chars: &[Char], widths: &mut Vec<f32>) -> Piece {
             glyphs: Vec::new(),
         };
     }
-    let glyphs = shape(&text, Face::of(style));
+    let glyphs = shape(&text, face(style));
     // Lo que ocupan las figuras de un grupo se reparte entre sus letras: en la ligadura
     // «fi», por ejemplo, el cursor puede pararse en el medio.
     let first = widths.len();
@@ -371,17 +395,18 @@ fn break_lines(paragraph: &Paragraph) -> Vec<Line> {
     for (n, range) in ranges.into_iter().enumerate() {
         // Un renglón vacío tiene la altura de lo que lo precede: el salto de renglón o, en
         // un párrafo sin letras, su marca.
-        let previous = range.start.checked_sub(1).map(|i| chars[i].style.size);
-        let sizes = chars[range.clone()].iter().map(|c| c.style.size);
-        let size = sizes.max().or(previous).unwrap_or(paragraph.mark.size);
+        let previous = range.start.checked_sub(1).map(|i| chars[i].style);
+        let runs = chars[range.clone()].chunk_by(|a, b| a.style == b.style);
+        let extents = runs.map(|run| Extent::of(run[0].style));
+        let extent = extents
+            .reduce(Extent::max)
+            .unwrap_or_else(|| Extent::of(previous.unwrap_or(paragraph.mark)));
         let mut line = Line {
             stops: Vec::with_capacity(range.len() + 1),
             pieces: Vec::new(),
             last: n + 1 == count,
             range: range.clone(),
-            size,
-            height: line_height(size),
-            ascent: ascent(size),
+            extent,
         };
         let mut x = 0.0;
         line.stops.push(x);
@@ -428,6 +453,15 @@ fn break_lines(paragraph: &Paragraph) -> Vec<Line> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::text::Size;
+
+    fn line_height(size: Size) -> f32 {
+        Extent::of(Style {
+            size,
+            ..Style::default()
+        })
+        .height()
+    }
 
     fn layout(text: &str) -> (Text, Layout) {
         let text = Text::plain(text, Style::default());
@@ -537,9 +571,9 @@ mod tests {
         text.set_mark(1, big);
         let layout = Layout::new(&text);
         let lines: Vec<_> = layout.page_lines(0).collect();
-        assert_eq!(lines[0].1.height, line_height(big.size));
+        assert_eq!(lines[0].1.extent.height(), line_height(big.size));
         assert_eq!(
-            lines[1].1.height,
+            lines[1].1.extent.height(),
             line_height(Size::default()),
             "tiene letras"
         );
@@ -549,7 +583,7 @@ mod tests {
         empty.set_mark(0, big);
         let layout = Layout::new(&empty);
         assert_eq!(
-            layout.page_lines(0).next().unwrap().1.height,
+            layout.page_lines(0).next().unwrap().1.extent.height(),
             line_height(big.size)
         );
     }

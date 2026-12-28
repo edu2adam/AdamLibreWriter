@@ -1,7 +1,7 @@
 //! Leer un .odt, de este programa o de cualquier otro.
 
 use super::MIME;
-use crate::model::fonts::FAMILY;
+use crate::model::fonts::Family;
 use crate::model::text::{Char, LINE_BREAK, Paragraph, Size, Style, Text, clean};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
@@ -34,7 +34,7 @@ impl Lost {
             Self::Lists => "listas",
             Self::Notes => "notas o comentarios",
             Self::HeadersAndFooters => "encabezados o pies de página",
-            Self::Formatting => "tipografías, colores, títulos o alineación",
+            Self::Formatting => "colores, títulos o alineación",
             Self::Links => "enlaces",
             Self::Other => "campos o cambios registrados",
         }
@@ -133,6 +133,7 @@ struct Definition {
     italic: Option<bool>,
     underline: Option<bool>,
     size: Option<FontSize>,
+    family: Option<Family>,
     /// Tiene algo que este programa no muestra.
     lossy: bool,
 }
@@ -141,6 +142,8 @@ struct Definition {
 struct Parser {
     /// Por familia (`paragraph` o `text`) y nombre; el nombre vacío es el predeterminado.
     styles: HashMap<(String, String), Definition>,
+    /// Tipografía que corresponde a cada nombre que usa el archivo.
+    fonts: HashMap<String, Family>,
     /// Estilo que se está leyendo.
     defining: Option<(String, String)>,
     in_body: bool,
@@ -225,6 +228,7 @@ impl Parser {
                 result.italic = style.italic.unwrap_or(result.italic);
                 result.underline = style.underline.unwrap_or(result.underline);
                 result.size = style.size.map_or(result.size, |s| s.resolve(result.size));
+                result.family = style.family.unwrap_or(result.family);
                 self.spans.push(result);
             }
             b"text:s" => {
@@ -339,11 +343,17 @@ impl Parser {
                 self.styles.insert(key.clone(), definition);
                 self.defining = Some(key);
             }
+            b"style:font-face" => {
+                if let Some(name) = attribute(e, "style:name") {
+                    let family = attribute(e, "svg:font-family").unwrap_or_else(|| name.clone());
+                    self.fonts.insert(name, first_family(&family));
+                }
+            }
             b"style:text-properties" | b"style:paragraph-properties" => {
                 if let Some(key) = &self.defining
                     && let Some(definition) = self.styles.get_mut(key)
                 {
-                    define(definition, e);
+                    define(definition, e, &self.fonts);
                 }
             }
             b"style:header" | b"style:footer" => {
@@ -385,6 +395,7 @@ impl Parser {
             bold: style.bold.unwrap_or(false),
             italic: style.italic.unwrap_or(false),
             underline: style.underline.unwrap_or(false),
+            family: style.family.unwrap_or_default(),
             size: style
                 .size
                 .map_or(Size::default(), |s| s.resolve(Size::default())),
@@ -400,11 +411,20 @@ fn merge(result: &mut Definition, base: &Definition) {
         (Some(own), Some(base)) => Some(own.over(base)),
         (own, base) => own.or(base),
     };
+    result.family = result.family.or(base.family);
     result.lossy |= base.lossy;
 }
 
+/// La primera de una lista como «'Open Sans', Arial, sans-serif». LibreOffice puede agregar,
+/// después de «:», opciones que acá no se usan.
+fn first_family(list: &str) -> Family {
+    let first = list.split([',', ';']).next().unwrap_or_default();
+    let first = first.split(':').next().unwrap_or_default().trim();
+    Family::new(first.trim_matches(['\'', '"']))
+}
+
 /// Anota lo que dice un elemento de propiedades.
-fn define(style: &mut Definition, e: &BytesStart) {
+fn define(style: &mut Definition, e: &BytesStart, fonts: &HashMap<String, Family>) {
     for a in e.attributes().flatten() {
         let Ok(value) = a.normalized_value(XmlVersion::Explicit1_0) else {
             continue;
@@ -425,10 +445,13 @@ fn define(style: &mut Definition, e: &BytesStart) {
                 style.lossy |=
                     matches!(style.size, Some(FontSize::Points(p)) if !limits.contains(&p));
             }
-            b"style:font-name" | b"fo:font-family" => {
-                // Al repetirse, LibreOffice le agrega un número al nombre.
-                let family = value.trim_matches('\'').trim_end_matches(char::is_numeric);
-                style.lossy |= family != FAMILY;
+            b"style:font-name" => {
+                let known = fonts.get(value).copied();
+                style.family = Some(known.unwrap_or_else(|| first_family(value)));
+            }
+            // Si están las dos formas, vale la anterior.
+            b"fo:font-family" if style.family.is_none() => {
+                style.family = Some(first_family(value));
             }
             b"fo:color" => style.lossy |= value != "#000000",
             b"fo:background-color" => style.lossy |= value != "transparent",

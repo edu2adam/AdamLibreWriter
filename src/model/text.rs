@@ -1,5 +1,6 @@
 //! El texto con formato: párrafos hechos de letras, cada una con su estilo.
 
+use super::fonts::Family;
 use std::ops::Range;
 use unicode_normalization::UnicodeNormalization;
 
@@ -91,6 +92,7 @@ pub struct Style {
     pub italic: bool,
     pub underline: bool,
     pub size: Size,
+    pub family: Family,
 }
 
 /// Cada formato que se puede poner o quitar.
@@ -102,6 +104,11 @@ pub enum Attribute {
 }
 
 impl Style {
+    /// El subrayado (o su ausencia) sigue igual de una letra a la otra.
+    pub fn same_line(self, other: Self) -> bool {
+        self.underline == other.underline && self.size == other.size && self.family == other.family
+    }
+
     pub fn has(self, attribute: Attribute) -> bool {
         match attribute {
             Attribute::Bold => self.bold,

@@ -1,8 +1,9 @@
 //! El programa completo sin abrir una ventana: se le mandan teclas y se mira qué quedó.
 
 use super::*;
+use crate::model::fonts::Family;
 use crate::model::layout::{MARGIN, PAGE_WIDTH};
-use crate::model::text::Position;
+use crate::model::text::{Position, Size};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 
 const CTRL: Modifiers = Modifiers {
@@ -247,7 +248,7 @@ fn cambiar_el_tamaño_de_letra() {
     assert_eq!(points(&w), Some(11.0));
 
     // Escribirlo en el campo de la barra: lo que se teclea no va al documento.
-    let field = pos2(25.0, 58.0);
+    let field = pos2(212.0, 60.0);
     w.mouse(field, true);
     w.mouse(field, false);
     assert!(w.app.view.is_typing_size());
@@ -278,4 +279,47 @@ fn cambiar_el_tamaño_de_letra() {
         assert!(!w.app.view.is_typing_size());
         assert_eq!(points(&w), Some(expected));
     }
+}
+
+#[test]
+fn cambiar_la_tipografía() {
+    let mut w = Window::new();
+    let name = |w: &Window| w.editor().family().map(Family::name);
+    let menu = pos2(60.0, 60.0);
+    w.write("Hola");
+    w.key(Key::A, CTRL);
+    let ctx = w.ctx.clone();
+    // Una que no está: el documento la conserva y el programa muestra otra.
+    let missing = Family::new("Tipografía Que No Existe");
+    w.app.execute(&ctx, Command::SetFamily(missing));
+    w.frame(Vec::new());
+    assert_eq!(name(&w), Some("Tipografía Que No Existe"));
+
+    // Buscarla en la lista: lo que se teclea no va al documento.
+    while crate::model::fonts::families().is_none() {
+        crate::model::fonts::prepare(|| ());
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    w.mouse(menu, true);
+    w.mouse(menu, false);
+    w.frame(Vec::new());
+    w.write("liberation serif");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.frame(Vec::new());
+    assert_eq!(
+        (w.text().as_str(), name(&w)),
+        ("Hola", Some("Liberation Serif"))
+    );
+
+    // Con dos distintas no hay una en común, y deshacer vuelve atrás.
+    w.key(Key::End, Modifiers::NONE);
+    w.app.execute(&ctx, Command::SetFamily(missing));
+    w.write("!");
+    w.key(Key::A, CTRL);
+    assert_eq!((w.text().as_str(), name(&w)), ("Hola!", None));
+    w.key(Key::Z, CTRL);
+    assert_eq!(
+        (w.text().as_str(), name(&w)),
+        ("Hola", Some("Liberation Serif"))
+    );
 }

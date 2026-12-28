@@ -12,6 +12,7 @@ const MIME: &str = "application/vnd.oasis.opendocument.text";
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::fonts::Family;
     use crate::model::text::{Attribute, Position, Size, Style, Text};
 
     fn sample() -> Text {
@@ -39,8 +40,15 @@ mod tests {
         let mark = Style {
             bold: true,
             size: Size::from_points(36.0),
+            family: Family::new("Una & <Otra>"),
             ..Style::default()
         };
+        let range = Position::new(2, 0)..Position::new(2, 9);
+        let new = text.slice(range.clone()).restyled(|s| Style {
+            family: Family::new("Comic Sans MS"),
+            ..s
+        });
+        text.replace(range, &new);
         text.set_mark(1, mark);
         text
     }
@@ -100,5 +108,42 @@ mod tests {
         assert_eq!(sizes, [30.0, 15.0, 28.3, 12.0, 400.0, 12.0]);
         assert_eq!(read.text.paragraphs()[1].mark.size.points(), 30.0);
         assert_eq!(read.lost, [Lost::Formatting], "5000 puntos no se puede");
+    }
+
+    #[test]
+    fn tipografías_de_otros_programas() {
+        let fonts = r#"<style:font-face style:name="Arial1" svg:font-family="Arial, sans-serif"/><style:font-face style:name="Sans" svg:font-family="&apos;Open Sans&apos;:liga=0"/><style:font-face style:name="Suelta"/>"#;
+        let style = |name: &str, properties: &str| {
+            format!(
+                r#"<style:style style:family="text" style:name="{name}"><style:text-properties {properties}/></style:style>"#
+            )
+        };
+        let styles = [
+            fonts.to_owned(),
+            style("A", r#"style:font-name="Arial1""#),
+            style("B", r#"style:font-name="Sans""#),
+            style("C", r#"style:font-name="Suelta""#),
+            style("D", r#"style:font-name="Sin Declarar""#),
+            style(
+                "E",
+                r#"fo:font-family="&quot;Courier New&quot;, monospace""#,
+            ),
+        ]
+        .concat();
+        let spans = ["A", "B", "C", "D", "E"];
+        let spans = spans.map(|n| format!(r#"<text:span text:style-name="{n}">x</text:span>"#));
+        let body = format!("<text:p>x{}</text:p>", spans.concat());
+        let read = read(&foreign(&styles, &body)).unwrap();
+        let families: Vec<&str> = read.text.chars().map(|c| c.style.family.name()).collect();
+        let expected = [
+            "Liberation Serif",
+            "Arial",
+            "Open Sans",
+            "Suelta",
+            "Sin Declarar",
+            "Courier New",
+        ];
+        assert_eq!(families, expected);
+        assert_eq!(read.lost, []);
     }
 }

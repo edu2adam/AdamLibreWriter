@@ -1,7 +1,9 @@
 //! Vista: dibuja el modelo y junta las órdenes del usuario. No cambia el modelo.
 
 mod dialogs;
+mod family_menu;
 mod format_bar;
+mod letters;
 mod page;
 mod tab_bar;
 mod theme;
@@ -9,10 +11,8 @@ mod toolbar;
 
 use crate::controller::{Command, Commands};
 use crate::model::Model;
-use crate::model::fonts::Face;
 use crate::model::themes::ThemeChoice;
-use eframe::egui::{self, Align, Button, FontData, FontDefinitions, FontFamily, Layout, vec2};
-use std::sync::Arc;
+use eframe::egui::{self, Align, Button, Layout, vec2};
 use tab_bar::tab_bar;
 
 /// Por debajo de este ancho la barra se reparte entre arriba y abajo.
@@ -35,32 +35,15 @@ pub struct View {
     caret_moved: f64,
     /// Tamaño de letra a medio escribir en la barra.
     size_input: Option<String>,
-}
-
-/// Tipografía del documento, dentro de la interfaz.
-fn family(face: Face) -> FontFamily {
-    FontFamily::Name(face.name().into())
+    /// Lo que se busca en la lista de tipografías, mientras está abierta.
+    family_filter: Option<String>,
+    letters: letters::Letters,
 }
 
 impl View {
     /// Aspecto general, que se fija una sola vez al arrancar.
     pub fn set_style(ctx: &egui::Context) {
-        let mut fonts = FontDefinitions::default();
-        let others = fonts
-            .families
-            .get(&FontFamily::Proportional)
-            .cloned()
-            .unwrap_or_default();
-        for face in Face::ALL {
-            let name = face.name().to_owned();
-            let data = FontData::from_static(face.data());
-            fonts.font_data.insert(name.clone(), Arc::new(data));
-            // Las demás quedan para lo que esta no tenga, como los emojis.
-            let mut names = vec![name];
-            names.extend(others.iter().cloned());
-            fonts.families.insert(family(face), names);
-        }
-        ctx.set_fonts(fonts);
+        letters::start(ctx);
         ctx.all_styles_mut(|style| {
             style.spacing.button_padding = vec2(8.0, 5.0);
             style.spacing.interact_size.y = 26.0;

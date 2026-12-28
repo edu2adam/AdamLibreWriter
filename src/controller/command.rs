@@ -5,6 +5,7 @@
 //! emitirla desde donde corresponda.
 
 use crate::model::editor::Motion;
+use crate::model::fonts::Family;
 use crate::model::text::{Attribute, Position, Size};
 use crate::model::themes::ThemeChoice;
 
@@ -45,6 +46,7 @@ pub enum Command {
     /// Texto que se está componiendo con el teclado del sistema.
     Compose(String),
     Toggle(Attribute),
+    SetFamily(Family),
     SetSize(Size),
     /// Agranda (`true`) o achica la letra un paso.
     StepSize(bool),

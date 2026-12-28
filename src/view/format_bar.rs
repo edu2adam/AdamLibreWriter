@@ -1,10 +1,11 @@
-//! Barra de formato: tamaño de letra, negrita, cursiva y subrayado.
+//! Barra de formato: tipografía, tamaño de letra, negrita, cursiva y subrayado.
 
-use super::{View, family};
+use super::View;
+use super::letters::family;
 use crate::controller::{Command, Commands};
 use crate::model::document::OpenDocument;
-use crate::model::fonts::Face;
-use crate::model::text::{Attribute, Size};
+use crate::model::fonts;
+use crate::model::text::{Attribute, Size, Style};
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::{self, Button, FontId, Id, Key, RichText, vec2};
 
@@ -21,6 +22,7 @@ impl View {
         // Todos del mismo alto, para que queden alineados aunque la letra sea más grande.
         ui.spacing_mut().interact_size.y = HEIGHT;
         ui.horizontal_wrapped(|ui| {
+            self.family_menu(ui, document, HEIGHT, out);
             self.size_controls(ui, document, out);
             ui.separator();
             attributes(ui, document, out);
@@ -105,20 +107,19 @@ impl View {
 /// Negrita, cursiva y subrayado: marcados cuando el texto en el cursor los tiene.
 fn attributes(ui: &mut egui::Ui, document: &OpenDocument, out: &mut Commands) {
     let size = egui::TextStyle::Button.resolve(ui.style()).size;
-    let letter = |text: &str, face| RichText::new(text).font(FontId::new(size, family(face)));
-    for (label, attribute, help) in [
-        (letter("N", Face::Bold), Attribute::Bold, "Negrita (Ctrl+B)"),
-        (
-            letter("C", Face::Italic),
-            Attribute::Italic,
-            "Cursiva (Ctrl+I)",
-        ),
-        (
-            letter("S", Face::Regular).underline(),
-            Attribute::Underline,
-            "Subrayado (Ctrl+U)",
-        ),
+    let letter = |text: &str, attribute| {
+        let style = Style::default().with(attribute, true);
+        RichText::new(text).font(FontId::new(size, family(fonts::face(style))))
+    };
+    for (text, attribute, help) in [
+        ("N", Attribute::Bold, "Negrita (Ctrl+B)"),
+        ("C", Attribute::Italic, "Cursiva (Ctrl+I)"),
+        ("S", Attribute::Underline, "Subrayado (Ctrl+U)"),
     ] {
+        let mut label = letter(text, attribute);
+        if attribute == Attribute::Underline {
+            label = label.underline();
+        }
         let on = document.editor.is_on(attribute);
         let button = Button::selectable(on, label).min_size(vec2(28.0, 0.0));
         if ui.add(button).on_hover_text(help).clicked() {

@@ -11,7 +11,7 @@
 
 ### Formato
 - [x] 1. Tamaño de letra (versión 0.2.0)
-- [ ] 2. Tipo de letra, con las tipografías instaladas en el sistema
+- [x] 2. Tipo de letra, con las tipografías instaladas en el sistema (versión 0.2.1)
 - [ ] 3. Color de letra y resaltado
 - [ ] 4. Tachado, superíndice y subíndice
 - [ ] 5. Alineación: izquierda, centro, derecha y justificado

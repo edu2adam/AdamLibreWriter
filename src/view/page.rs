@@ -1,34 +1,27 @@
 //! Las hojas: dibuja el texto, la selección y el cursor, y atiende el puntero.
 
-use super::{Follow, View, family};
+use super::letters::{INK, Letters};
+use super::{Follow, View};
 use crate::controller::{Command, Commands};
 use crate::model::Model;
 use crate::model::document::OpenDocument;
 use crate::model::editor::Editor;
-use crate::model::fonts::Face;
-use crate::model::layout::{
-    Layout, Line, MARGIN, PAGE_HEIGHT, PAGE_WIDTH, Point, TEXT_WIDTH, ascent,
-};
-use crate::model::text::{Attribute, Position, Style};
-use eframe::egui::emath::TSTransform;
-use eframe::egui::epaint::TextShape;
+use crate::model::fonts;
+use crate::model::layout::{Layout, Line, MARGIN, PAGE_HEIGHT, PAGE_WIDTH, Point, TEXT_WIDTH};
+use crate::model::text::{Attribute, Position};
 use eframe::egui::{
-    self, Color32, CursorIcon, EventFilter, FontId, Id, Pos2, Rect, Sense, Vec2, pos2, vec2,
+    self, Color32, CursorIcon, EventFilter, Id, Pos2, Rect, Sense, Vec2, pos2, vec2,
 };
 
 /// Al 100 %, un punto del documento (1/72 de pulgada) en puntos de la pantalla (1/96).
 const UNITS: f32 = 96.0 / 72.0;
 /// Espacio alrededor de las hojas, en puntos del documento.
 const GAP: f32 = 12.0;
-/// Las hojas son blancas y la tinta negra con cualquier tema, como en el PDF.
+/// Las hojas son blancas con cualquier tema, como en el PDF.
 const PAPER: Color32 = Color32::WHITE;
-const INK: Color32 = Color32::BLACK;
 const SELECTION: Color32 = Color32::from_rgb(173, 206, 250);
 /// Segundos que el cursor está visible, y otros tantos oculto.
 const BLINK: f64 = 0.53;
-/// Tamaño, en píxeles, hasta el que egui dibuja bien cada letra. Las más grandes se dibujan
-/// con este y se amplían: si no, no aparecerían.
-const MAX_PIXELS: f32 = 256.0;
 
 /// Lo que se terminó viendo en un cuadro.
 #[derive(Clone, Copy)]
@@ -141,7 +134,7 @@ impl View {
             for page in 0..pages {
                 let rect = placement.page(page);
                 if rect.max.y >= view.min.y && rect.min.y <= view.max.y {
-                    draw_page(ui, editor, placement, page, view);
+                    draw_page(ui, &mut self.letters, editor, placement, page, view);
                 }
             }
             self.caret(ui, model, editor, placement, view);
@@ -149,6 +142,7 @@ impl View {
             let page = middle / ((PAGE_HEIGHT + GAP) * scale);
             (page.max(0.0) as usize).min(pages - 1)
         });
+        self.letters.finish(ui.ctx());
         self.shown = Some(Shown {
             document: document.id(),
             zoom,
@@ -284,10 +278,12 @@ impl View {
         // Lo que se está componiendo se muestra en el lugar, subrayado.
         if !model.composing.is_empty() {
             let style = editor.style();
-            let shape = text_shape(&painter, top, &model.composing, style, scale);
-            let rect = Rect::from_min_size(top, vec2(shape.galley.size().x, height));
-            painter.rect_filled(rect, 0.0, PAPER);
-            painter.add(shape);
+            let baseline = placement.to_screen(editor.layout().baseline(editor.cursor()));
+            let paper = painter.add(egui::Shape::Noop);
+            let text = &model.composing;
+            let width = self.letters.draw(&painter, baseline, text, style, scale);
+            let rect = Rect::from_min_size(top, vec2(width, height));
+            painter.set(paper, egui::Shape::rect_filled(rect, 0.0, PAPER));
             let line = egui::Stroke::new(1.0, INK);
             painter.hline(rect.x_range(), rect.max.y - 1.0, line);
             top.x = rect.max.x;
@@ -351,7 +347,14 @@ fn context_menu(ui: &mut egui::Ui, editor: &Editor, out: &mut Commands) {
     option(ui, true, "Seleccionar todo", Command::SelectAll);
 }
 
-fn draw_page(ui: &egui::Ui, editor: &Editor, placement: Placement, page: usize, view: Rect) {
+fn draw_page(
+    ui: &egui::Ui,
+    letters: &mut Letters,
+    editor: &Editor,
+    placement: Placement,
+    page: usize,
+    view: Rect,
+) {
     let rect = placement.page(page);
     let painter = ui.painter();
     let shadow = egui::epaint::Shadow {
@@ -366,12 +369,12 @@ fn draw_page(ui: &egui::Ui, editor: &Editor, placement: Placement, page: usize, 
     let layout: &Layout = editor.layout();
     for (paragraph, line, y) in layout.page_lines(page) {
         let corner = rect.min + vec2(MARGIN, y) * placement.scale;
-        let height = line.height * placement.scale;
+        let height = line.extent.height() * placement.scale;
         if corner.y + height < view.min.y || corner.y > view.max.y {
             continue;
         }
         draw_selection(painter, editor, paragraph, line, corner, placement.scale);
-        draw_line(painter, line, corner, placement.scale);
+        draw_line(painter, letters, line, corner, placement.scale);
     }
 }
 
@@ -397,58 +400,39 @@ fn draw_selection(
     if to > from {
         let rect = Rect::from_min_max(
             corner + vec2(from * scale, 0.0),
-            corner + vec2(to, line.height) * scale,
+            corner + vec2(to, line.extent.height()) * scale,
         );
         painter.rect_filled(rect, 0.0, SELECTION);
     }
 }
 
-/// Un texto con su esquina de arriba a la izquierda en `pos`.
-fn text_shape(
+fn draw_line(
     painter: &egui::Painter,
-    pos: Pos2,
-    text: &str,
-    style: Style,
+    letters: &mut Letters,
+    line: &Line,
+    corner: Pos2,
     scale: f32,
-) -> TextShape {
-    let size = style.size.points() * scale;
-    let limit = MAX_PIXELS / painter.pixels_per_point();
-    let font = FontId::new(size.min(limit), family(Face::of(style)));
-    let galley = painter.layout_no_wrap(text.to_owned(), font, INK);
-    let mut shape = TextShape::new(Pos2::ZERO, galley, INK);
-    if size > limit {
-        shape.transform(TSTransform::from_scaling(size / limit));
-    }
-    shape.pos = pos;
-    shape
-}
-
-fn draw_line(painter: &egui::Painter, line: &Line, corner: Pos2, scale: f32) {
+) {
+    // Todas las letras se apoyan en la misma línea de base.
+    let base = corner + vec2(0.0, line.extent.ascent * scale);
     for piece in &line.pieces {
         if !piece.glyphs.is_empty() && !piece.text.trim().is_empty() {
-            // Todas se apoyan en la misma línea de base.
-            let down = line.ascent - ascent(piece.style.size);
-            let pos = corner + vec2(piece.x, down) * scale;
-            painter.add(text_shape(painter, pos, &piece.text, piece.style, scale));
+            let pos = base + vec2(piece.x * scale, 0.0);
+            letters.draw(painter, pos, &piece.text, piece.style, scale);
         }
     }
     // Una sola línea por debajo de todo lo subrayado que esté seguido, como en el PDF.
-    let (offset, thickness) = Face::Regular.metrics().underline;
-    for run in line
-        .pieces
-        .chunk_by(|a, b| a.style.underline == b.style.underline && a.style.size == b.style.size)
-    {
+    for run in line.pieces.chunk_by(|a, b| a.style.same_line(b.style)) {
         if !run[0].style.underline {
             continue;
         }
-        let size = run[0].style.size.points();
+        let (offset, thickness) = fonts::underline(run[0].style);
         let last = &run[run.len() - 1];
         let end = (last.x + last.width).min(TEXT_WIDTH);
         if end > run[0].x {
-            let y = (line.ascent + offset * size) * scale;
-            let stroke = egui::Stroke::new((thickness * size * scale).max(1.0), INK);
-            let from = corner.x + run[0].x * scale;
-            painter.hline(from..=corner.x + end * scale, corner.y + y, stroke);
+            let stroke = egui::Stroke::new((thickness * scale).max(1.0), INK);
+            let from = base.x + run[0].x * scale;
+            painter.hline(from..=base.x + end * scale, base.y + offset * scale, stroke);
         }
     }
 }

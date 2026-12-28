@@ -1,7 +1,8 @@
 //! Edición: cursor, selección, escribir, borrar, dar formato y deshacer.
 
+use super::fonts::Family;
 use super::history::{Change, History, Kind};
-use super::layout::{Layout, Point, ascent, line_height};
+use super::layout::{Extent, Layout, Point};
 use super::text::{Attribute, Char, LINE_BREAK, Paragraph, Position, Size, Style, Text};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -281,14 +282,25 @@ impl Editor {
         }
     }
 
+    /// Lo que tienen en común los estilos de lo seleccionado; `None` si no coinciden.
+    fn common<T: PartialEq>(&self, part: impl Fn(Style) -> T) -> Option<T> {
+        let own = part(self.style());
+        if !self.has_selection() {
+            return Some(own);
+        }
+        let mut parts = self.selected_styles().map(part);
+        let first = parts.next().unwrap_or(own);
+        parts.all(|p| p == first).then_some(first)
+    }
+
     /// Tamaño de la letra; `None` si en lo seleccionado hay varios.
     pub fn size(&self) -> Option<Size> {
-        if !self.has_selection() {
-            return Some(self.style().size);
-        }
-        let mut sizes = self.selected_styles().map(|s| s.size);
-        let first = sizes.next().unwrap_or(self.style().size);
-        sizes.all(|s| s == first).then_some(first)
+        self.common(|s| s.size)
+    }
+
+    /// Tipografía; `None` si en lo seleccionado hay varias.
+    pub fn family(&self) -> Option<Family> {
+        self.common(|s| s.family)
     }
 
     /// Cambia el estilo de lo seleccionado o, si no hay nada, de lo que se escriba.
@@ -317,6 +329,10 @@ impl Editor {
         self.restyle(|style| style.with(attribute, on));
     }
 
+    pub fn set_family(&mut self, family: Family) {
+        self.restyle(|style| Style { family, ..style });
+    }
+
     pub fn set_size(&mut self, size: Size) {
         self.restyle(|style| Style { size, ..style });
     }
@@ -332,10 +348,11 @@ impl Editor {
     /// Lugar del cursor (la punta de arriba) y su alto: el de lo que se escriba, sin pasarse
     /// del renglón.
     pub fn caret(&self) -> (Point, f32) {
-        let size = self.style().size.min(self.layout.line_size(self.cursor));
+        let line = self.layout.line_extent(self.cursor);
+        let extent = Extent::of(self.style()).within(line);
         let mut point = self.layout.baseline(self.cursor);
-        point.y -= ascent(size);
-        (point, line_height(size))
+        point.y -= extent.ascent;
+        (point, extent.height())
     }
 
     // --- Cursor ----------------------------------------------------------------------------

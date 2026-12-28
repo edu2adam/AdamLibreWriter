@@ -2,14 +2,17 @@
 
 Procesador de texto escrito en Rust, inspirado en LibreOffice Writer y con la interfaz de AdamPDFreader.
 
-## Qué hace (versión 0.2.0)
+## Qué hace (versión 0.2.1)
 
 - Escribir en hojas A4, con negrita, cursiva y subrayado.
+- Tipo de letra: todas las tipografías instaladas, con búsqueda por nombre. Si a una le falta la negrita o la cursiva, se imita.
 - Tamaño de letra de 2 a 400 puntos, también con decimales: se elige de la lista, se escribe o se cambia de a un paso.
 - Guardar y abrir documentos **.odt** (OpenDocument), el formato de LibreOffice Writer. También los abren Word y Google Docs.
 - Guardar como **PDF**, con las mismas páginas y renglones que se ven en la pantalla. El texto se puede buscar y copiar.
 - Deshacer y rehacer, copiar y pegar, varias pestañas, documentos recientes, zoom y los 35 temas de AdamPDFreader.
 - Avisa antes de cerrar con cambios sin guardar, y no pisa un archivo que otro programa modificó.
+
+Si un documento usa una tipografía que no está instalada, se muestra con la más parecida (Arial por Liberation Sans, por ejemplo) y se conserva el nombre al guardar.
 
 Si se abre un .odt con cosas que el programa todavía no maneja (imágenes, tablas, colores…), muestra el texto, avisa qué falta y al guardar pide otro nombre, para no arruinar el original.
 
@@ -45,8 +48,8 @@ En cada push, `.github/workflows/compilar.yml` prueba y compila el programa para
 Para publicar una versión se sube su etiqueta, con el mismo número que `Cargo.toml`:
 
 ```
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.2.1
+git push origin v0.2.1
 ```
 
 GitHub espera a que termine la compilación de ese commit y crea el *Release* con los programas. Si algo falla, no publica nada. La versión de Mac es la excepción: si falla, se publican las demás.
@@ -59,7 +62,7 @@ Modelo-Vista-Controlador, igual que AdamPDFreader:
 
 | Carpeta | Qué tiene |
 |---|---|
-| `src/model` | El texto y su formato (`text`), la edición (`editor`, `history`), las páginas (`layout`), los formatos de archivo (`odt`, `pdf`), los temas y las preferencias. No sabe cómo se dibuja |
+| `src/model` | El texto y su formato (`text`), la edición (`editor`, `history`), las páginas (`layout`), las tipografías (`fonts`), los formatos de archivo (`odt`, `pdf`), los temas y las preferencias. No sabe cómo se dibuja |
 | `src/view` | La barra, las pestañas, las hojas y los diálogos. Lee el modelo, nunca lo cambia, y junta órdenes |
 | `src/controller` | Ejecuta esas órdenes (`command`) y las del teclado (`keyboard`) |
 | `src/platform` | La ventana y los diálogos de archivos del sistema |
@@ -68,4 +71,4 @@ Para agregar una función: se suma una orden en `controller/command.rs`, se ejec
 
 ## Tipografía
 
-Incluye Liberation Serif, con licencia SIL Open Font 1.1 (`assets/fuentes/LICENCIA.txt`).
+Los documentos nuevos usan Liberation Serif, que va incluida en el programa, con licencia SIL Open Font 1.1 (`assets/fuentes/LICENCIA.txt`).

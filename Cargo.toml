@@ -1,6 +1,6 @@
 [package]
 name = "adam-libre-writer"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 rust-version = "1.95"
 description = "Procesador de texto multiplataforma escrito en Rust"
@@ -40,6 +40,8 @@ quick-xml = "0.41"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 rfd = "0.18"
 serde_json = "1"
+# Encontrar las tipografías instaladas.
+fontdb = "0.24"
 harfrust = "0.15"
 ttf-parser = "0.25"
 unicode-linebreak = "0.1"
