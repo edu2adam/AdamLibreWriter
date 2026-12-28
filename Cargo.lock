@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "adam-libre-writer"
-version = "0.2.8"
+version = "0.2.9"
 dependencies = [
  "eframe",
  "egui",

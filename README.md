@@ -2,7 +2,7 @@
 
 Procesador de texto escrito en Rust, inspirado en LibreOffice Writer y con la interfaz de AdamPDFreader.
 
-## Qué hace (versión 0.2.8)
+## Qué hace (versión 0.2.9)
 
 - Escribir con negrita, cursiva, subrayado, tachado, superíndice y subíndice.
 - Color de letra y resaltado: de una paleta o uno propio. El botón vuelve a aplicar el último elegido.
@@ -69,18 +69,18 @@ En Windows, doble clic en `compilar.bat`: la opción 3 compila y abre el program
 
 ### Con GitHub
 
-En cada push, `.github/workflows/compilar.yml` prueba y compila el programa para Windows, Windows ARM, Linux y Mac. Los archivos se descargan desde la pestaña *Actions* → ejecución → *Artifacts*.
+En cada push, `.github/workflows/compilar.yml` prueba y compila el programa para Windows, Windows ARM y Linux. Los archivos se descargan desde la pestaña *Actions* → ejecución → *Artifacts*.
 
 Para publicar una versión se sube su etiqueta, con el mismo número que `Cargo.toml`:
 
 ```
-git tag v0.2.8
-git push origin v0.2.8
+git tag v0.2.9
+git push origin v0.2.9
 ```
 
-GitHub espera a que termine la compilación de ese commit y crea el *Release* con los programas. Si algo falla, no publica nada. La versión de Mac es la excepción: si falla, se publican las demás.
+GitHub espera a que termine la compilación de ese commit y crea el *Release* con los programas. Si algo falla, no publica nada.
 
-En Mac la aplicación no lleva firma de Apple: la primera vez hay que autorizarla en *Ajustes del Sistema → Privacidad y seguridad*.
+Para Mac no se publica. En una Mac se puede compilar igual, con `cargo build --release` y después `sh empaquetado/macos.sh`.
 
 ## Cómo está organizado
 

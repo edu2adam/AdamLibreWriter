@@ -1,6 +1,6 @@
 [package]
 name = "adam-libre-writer"
-version = "0.2.8"
+version = "0.2.9"
 edition = "2024"
 rust-version = "1.95"
 description = "Procesador de texto multiplataforma escrito en Rust"

@@ -71,7 +71,7 @@
 - [ ] 45. Emojis y otros alfabetos en el PDF
 
 ### Instalación
-- [ ] 46. Compilación y publicación automática en GitHub, para Windows, Linux y Mac (hecho; falta ver que compile)
+- [x] 46. Compilación y publicación automática en GitHub, para Windows, Windows ARM y Linux (versión 0.2.1)
 
 ## Prioridad baja
 

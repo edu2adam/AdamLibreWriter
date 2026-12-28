@@ -4,6 +4,6 @@ git status
 git add .
 git commit -m "Tipo de Letra"
 git push origin main
-git tag v0.2.9
-git push origin v0.2.9
+git tag v0.2.91
+git push origin v0.2.91
 
