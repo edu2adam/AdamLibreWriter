@@ -2,7 +2,7 @@
 
 Procesador de texto escrito en Rust, inspirado en LibreOffice Writer y con la interfaz de AdamPDFreader.
 
-## Qué hace (versión 0.2.9)
+## Qué hace (versión 0.2.92)
 
 - Escribir con negrita, cursiva, subrayado, tachado, superíndice y subíndice.
 - Color de letra y resaltado: de una paleta o uno propio. El botón vuelve a aplicar el último elegido.
@@ -74,8 +74,8 @@ En cada push, `.github/workflows/compilar.yml` prueba y compila el programa para
 Para publicar una versión se sube su etiqueta, con el mismo número que `Cargo.toml`:
 
 ```
-git tag v0.2.9
-git push origin v0.2.9
+git tag v0.2.92
+git push origin v0.2.92
 ```
 
 GitHub espera a que termine la compilación de ese commit y crea el *Release* con los programas. Si algo falla, no publica nada.
