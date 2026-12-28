@@ -158,8 +158,12 @@ jobs:
                 exit 1
               fi
             elif [ "$estado" = completed ]; then
-              if [ "$resultado" != success ]; then
-                echo "::error::La compilación de este commit terminó mal ($resultado). No se publica nada."
+              # Cuenta cómo terminó cada sistema, y no la ejecución entera: si GitHub no tiene
+              # una Mac libre, marca todo como fallido aunque los demás estén bien.
+              listos=$(gh api "repos/$GH_REPO/actions/runs/$id/jobs?per_page=100" \
+                --jq '[.jobs[] | select((.name == "windows" or .name == "windows-arm" or .name == "linux") and .conclusion == "success")] | length')
+              if [ "$listos" != 3 ]; then
+                echo "::error::Falló la compilación de Windows o de Linux ($resultado). No se publica nada."
                 exit 1
               fi
               break
