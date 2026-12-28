@@ -12,7 +12,7 @@ const MIME: &str = "application/vnd.oasis.opendocument.text";
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::text::{Attribute, Position, Style, Text};
+    use crate::model::text::{Attribute, Position, Size, Style, Text};
 
     fn sample() -> Text {
         let mut text = Text::plain(
@@ -25,9 +25,23 @@ mod tests {
             (Attribute::Underline, (2, 1), (4, 3)),
         ] {
             let range = Position::new(from.0, from.1)..Position::new(to.0, to.1);
-            let new = text.slice(range.clone()).with(attribute, true);
+            let new = text
+                .slice(range.clone())
+                .restyled(|s| s.with(attribute, true));
             text.replace(range, &new);
         }
+        for (points, from, to) in [(24.0, (0, 0), (0, 5)), (10.5, (2, 2), (3, 0))] {
+            let range = Position::new(from.0, from.1)..Position::new(to.0, to.1);
+            let size = Size::from_points(points);
+            let new = text.slice(range.clone()).restyled(|s| Style { size, ..s });
+            text.replace(range, &new);
+        }
+        let mark = Style {
+            bold: true,
+            size: Size::from_points(36.0),
+            ..Style::default()
+        };
+        text.set_mark(1, mark);
         text
     }
 
@@ -47,5 +61,44 @@ mod tests {
         let mut broken = write(&sample(), "Prueba");
         broken.truncate(broken.len() / 2);
         assert!(read(&broken).is_err());
+    }
+
+    /// Un documento con los estilos escritos como los escriben otros programas.
+    fn foreign(styles: &str, body: &str) -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("content.xml", options).unwrap();
+        write!(
+            zip,
+            "<c><office:automatic-styles>{styles}</office:automatic-styles>\
+             <office:body><office:text>{body}</office:text></office:body></c>"
+        )
+        .unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn tamaños_de_otros_programas() {
+        let style = |family: &str, name: &str, parent: &str, size: &str| {
+            format!(
+                r#"<style:style style:family="{family}" style:name="{name}" style:parent-style-name="{parent}"><style:text-properties fo:font-size="{size}"/></style:style>"#
+            )
+        };
+        let styles = [
+            style("paragraph", "Base", "", "20pt"),
+            style("paragraph", "Titulo", "Base", "150%"),
+            style("text", "Chico", "", "50%"),
+            style("text", "Cm", "", "1cm"),
+            style("text", "Enorme", "", "5000pt"),
+            style("text", "Raro", "", "medium"),
+        ]
+        .concat();
+        let body = r#"<text:p text:style-name="Titulo">a<text:span text:style-name="Chico">b</text:span><text:span text:style-name="Cm">c</text:span></text:p><text:p text:style-name="Titulo"/><text:p>d<text:span text:style-name="Enorme">e</text:span><text:span text:style-name="Raro">f</text:span></text:p>"#;
+        let read = read(&foreign(&styles, body)).unwrap();
+        let sizes: Vec<f32> = read.text.chars().map(|c| c.style.size.points()).collect();
+        assert_eq!(sizes, [30.0, 15.0, 28.3, 12.0, 400.0, 12.0]);
+        assert_eq!(read.text.paragraphs()[1].mark.size.points(), 30.0);
+        assert_eq!(read.lost, [Lost::Formatting], "5000 puntos no se puede");
     }
 }

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- La versión la completa macos.sh con la de Cargo.toml. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>AdamLibreWriter</string>
+    <key>CFBundleDisplayName</key><string>AdamLibreWriter</string>
+    <key>CFBundleIdentifier</key><string>com.adamtools.librewriter</string>
+    <key>CFBundleExecutable</key><string>AdamLibreWriter</string>
+    <key>CFBundleIconFile</key><string>icono</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>VERSION</string>
+    <key>CFBundleVersion</key><string>VERSION</string>
+    <key>LSMinimumSystemVersion</key><string>11.0</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+    <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>

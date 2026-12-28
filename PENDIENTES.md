@@ -1,26 +1,105 @@
 # Pendientes de AdamLibreWriter
 
-## Hecho en la versión 0.1.0
-- [x] Escribir, con negrita, cursiva y subrayado
-- [x] Guardar y abrir .odt
-- [x] Guardar como PDF
-- [x] Interfaz como la de AdamPDFreader
+## Hecho
+- [x] Escribir en hojas A4, con negrita, cursiva y subrayado
+- [x] Abrir y guardar ODT, y guardar como PDF
+- [x] Deshacer y rehacer, cortar, copiar y pegar
+- [x] Pestañas, recientes, zoom y temas
+- [x] Aviso de cambios sin guardar
 
-## Limitaciones conocidas
-- Una sola tipografía (Liberation Serif), a 12 puntos, en hoja A4 con márgenes de 2 cm.
-- Los emojis y otros alfabetos (chino, japonés…) se guardan bien en el .odt, pero en el PDF quedan en blanco. El programa avisa cuáles.
-- No hay guardado automático.
+## Prioridad alta
 
-## Ideas para seguir
-- [ ] Tamaño y tipo de letra
-- [ ] Alineación: izquierda, centro, derecha y justificado
-- [ ] Títulos y listas
-- [ ] Buscar y reemplazar
-- [ ] Guardado automático y recuperación
-- [ ] Color de letra y resaltado
-- [ ] Tamaño de hoja y márgenes
-- [ ] Imágenes y tablas
-- [ ] Abrir y guardar .docx
-- [ ] Imprimir
-- [ ] Corrector ortográfico
-- [ ] Instaladores de Linux y Mac, y versión para Android
+### Formato
+- [x] 1. Tamaño de letra (versión 0.2.0)
+- [ ] 2. Tipo de letra, con las tipografías instaladas en el sistema
+- [ ] 3. Color de letra y resaltado
+- [ ] 4. Tachado, superíndice y subíndice
+- [ ] 5. Alineación: izquierda, centro, derecha y justificado
+- [ ] 6. Interlineado y espacio entre párrafos
+- [ ] 7. Sangrías
+- [ ] 8. Listas con viñetas y numeradas, con niveles
+- [ ] 9. Estilos: título, subtítulos y texto normal
+- [ ] 10. Borrar el formato
+
+### Página
+- [ ] 11. Tamaño de hoja, orientación y márgenes
+- [ ] 12. Salto de página
+- [ ] 13. Encabezado, pie y número de página
+
+### Contenido y herramientas
+- [ ] 14. Insertar imágenes y cambiarles el tamaño
+- [ ] 15. Tablas básicas: crear, agregar y quitar filas y columnas
+- [ ] 16. Buscar y reemplazar
+- [ ] 17. Corrector ortográfico en español
+- [ ] 18. Guardado automático y recuperación si se cierra de golpe
+- [ ] 19. Imprimir
+- [ ] 20. Abrir y guardar DOCX (Word)
+
+## Prioridad media
+
+### Edición
+- [ ] 21. Pegar con formato desde otros programas, y pegar sin formato
+- [ ] 22. Copiar el formato de un texto a otro (pincel)
+- [ ] 23. Regla con márgenes, sangrías y tabulaciones
+- [ ] 24. Mostrar espacios y saltos de párrafo
+- [ ] 25. Caracteres especiales y símbolos
+- [ ] 26. Autocorrección, comillas tipográficas y mayúsculas automáticas
+- [ ] 27. Contador de palabras siempre a la vista
+- [ ] 28. Arrastrar texto seleccionado
+
+### Documentos largos
+- [ ] 29. Panel lateral con los títulos, para navegar
+- [ ] 30. Índice automático
+- [ ] 31. Notas al pie y al final
+- [ ] 32. Enlaces a páginas web y dentro del documento
+- [ ] 33. Marcadores y referencias cruzadas
+- [ ] 34. Secciones con distinta orientación o encabezado
+- [ ] 35. Columnas
+- [ ] 36. División de palabras con guion
+- [ ] 37. Evitar renglones sueltos al cambiar de página
+
+### Tablas e imágenes
+- [ ] 38. Tablas avanzadas: unir celdas, bordes, colores y repetir el encabezado
+- [ ] 39. Texto alrededor de las imágenes, recorte y epígrafes
+- [ ] 40. Cuadros de texto y formas
+
+### Archivos
+- [ ] 41. Plantillas: carta, currículum, informe
+- [ ] 42. Abrir y guardar TXT, RTF y HTML
+- [ ] 43. PDF con índice y enlaces
+- [ ] 44. Propiedades: título, autor y fecha
+- [ ] 45. Emojis y otros alfabetos en el PDF
+
+### Instalación
+- [ ] 46. Compilación y publicación automática en GitHub, para Windows, Linux y Mac (hecho; falta ver que compile)
+
+## Prioridad baja
+
+### Revisión y trabajo en equipo
+- [ ] 47. Comentarios
+- [ ] 48. Control de cambios: aceptar y rechazar
+- [ ] 49. Comparar dos documentos
+- [ ] 50. Historial de versiones
+
+### Contenido especial
+- [ ] 51. Ecuaciones
+- [ ] 52. Gráficos a partir de datos
+- [ ] 53. Citas y bibliografía
+- [ ] 54. Combinar correspondencia: cartas y etiquetas
+- [ ] 55. Formularios
+- [ ] 56. Marca de agua, fondo y bordes de página
+
+### Ayudas
+- [ ] 57. Sinónimos y corrector gramatical
+- [ ] 58. Dictado y lectura en voz alta
+- [ ] 59. Modo sin distracciones y hoja oscura
+- [ ] 60. Atajos personalizables
+- [ ] 61. Accesibilidad con lectores de pantalla
+
+### Otros
+- [ ] 62. Contraseña y firma digital
+- [ ] 63. Exportar a EPUB
+- [ ] 64. Macros y extensiones
+- [ ] 65. Escritura de derecha a izquierda (árabe, hebreo)
+- [ ] 66. Interfaz en otros idiomas
+- [ ] 67. Versión para Android

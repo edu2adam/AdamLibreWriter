@@ -1,6 +1,7 @@
 //! Vista: dibuja el modelo y junta las órdenes del usuario. No cambia el modelo.
 
 mod dialogs;
+mod format_bar;
 mod page;
 mod tab_bar;
 mod theme;
@@ -32,6 +33,8 @@ pub struct View {
     shown: Option<page::Shown>,
     /// Momento en que se movió el cursor: recién ahí empieza a titilar.
     caret_moved: f64,
+    /// Tamaño de letra a medio escribir en la barra.
+    size_input: Option<String>,
 }
 
 /// Tipografía del documento, dentro de la interfaz.
@@ -71,6 +74,11 @@ impl View {
         theme::apply(ctx, choice);
     }
 
+    /// Se está escribiendo un tamaño en la barra, y no en el documento.
+    pub fn is_typing_size(&self) -> bool {
+        self.size_input.is_some()
+    }
+
     /// Pide que algo quede a la vista.
     pub fn follow(&mut self, what: Follow) {
         self.follow = Some(what);
@@ -87,8 +95,12 @@ impl View {
             .frame(bar)
             .show(ui, |ui| self.toolbar(ui, model, narrow, out));
         let Some(document) = model.tabs.current() else {
+            self.size_input = None;
             return;
         };
+        egui::Panel::top("format")
+            .frame(bar)
+            .show(ui, |ui| self.format_bar(ui, document, out));
         if model.tabs.len() > 1 {
             egui::Panel::top("tabs")
                 .frame(bar)

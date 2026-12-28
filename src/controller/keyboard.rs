@@ -14,7 +14,8 @@ impl App {
             return out;
         }
         let events = ctx.input(|i| i.events.clone());
-        let writing = !self.model.tabs.is_empty();
+        // Mientras se escribe un tamaño de letra en la barra, el texto va ahí.
+        let writing = !self.model.tabs.is_empty() && !self.view.is_typing_size();
         for event in events {
             let command = match event {
                 Event::Key {
@@ -96,6 +97,11 @@ fn editing(key: Key, m: Modifiers) -> Option<Command> {
             Key::Z if m.shift => Some(Command::Redo),
             Key::Z => Some(Command::Undo),
             Key::Y => Some(Command::Redo),
+            // Con Mayús, en el teclado en castellano el punto es «:» y la coma «;».
+            Key::Period | Key::Colon if m.shift => Some(Command::StepSize(true)),
+            Key::Comma | Key::Semicolon if m.shift => Some(Command::StepSize(false)),
+            Key::CloseBracket => Some(Command::StepSize(true)),
+            Key::OpenBracket => Some(Command::StepSize(false)),
             _ => None,
         };
         if shortcut.is_some() {

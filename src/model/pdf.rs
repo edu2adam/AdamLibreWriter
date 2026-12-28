@@ -3,7 +3,7 @@
 //! copiar.
 
 use super::fonts::{Face, Glyph};
-use super::layout::{FONT_SIZE, Layout, MARGIN, PAGE_HEIGHT, PAGE_WIDTH, Piece, TEXT_WIDTH};
+use super::layout::{Layout, MARGIN, PAGE_HEIGHT, PAGE_WIDTH, Piece, TEXT_WIDTH};
 use pdf_writer::types::{CidFontType, FontFlags, SystemInfo, UnicodeCmap};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,7 +40,7 @@ pub fn export(layout: &Layout, title: &str) -> Result<Exported, String> {
     for page in 0..layout.page_count() {
         let mut content = Content::new();
         for (_, line, top) in layout.page_lines(page) {
-            let baseline = PAGE_HEIGHT - top - Face::Regular.metrics().ascent * FONT_SIZE;
+            let baseline = PAGE_HEIGHT - top - line.ascent;
             for piece in &line.pieces {
                 write_piece(&mut content, piece, baseline, &mut used, &mut missing);
             }
@@ -105,6 +105,7 @@ fn write_piece(
         return;
     }
     let face = Face::of(piece.style);
+    let size = piece.style.size.points();
     let used = &mut used[face as usize];
     let parsed = ttf_parser::Face::parse(face.data(), 0).ok();
     let natural = |glyph: &Glyph| {
@@ -116,7 +117,7 @@ fn write_piece(
     };
 
     content.begin_text();
-    content.set_font(Name(face.name().as_bytes()), FONT_SIZE);
+    content.set_font(Name(face.name().as_bytes()), size);
     let mut x = MARGIN + piece.x;
     // Tramos seguidos de figuras sobre la línea de base; el resto se ubica una por una.
     let mut pending: Vec<(u16, f32)> = Vec::new();
@@ -151,7 +152,7 @@ fn write_piece(
         if glyph.id == 0 {
             flush(content, start, &mut pending, baseline);
             missing.extend(letters.chars().filter(|c| !is_invisible(*c)));
-            x += glyph.advance * FONT_SIZE;
+            x += glyph.advance * size;
             start = x;
             continue;
         }
@@ -166,10 +167,10 @@ fn write_piece(
             flush(content, start, &mut pending, baseline);
             let (dx, dy) = glyph.shift;
             pending.push((id, 0.0));
-            let at = (x + dx * FONT_SIZE, baseline + dy * FONT_SIZE);
+            let at = (x + dx * size, baseline + dy * size);
             flush(content, at.0, &mut pending, at.1);
         }
-        x += glyph.advance * FONT_SIZE;
+        x += glyph.advance * size;
         if pending.is_empty() {
             start = x;
         }
@@ -186,17 +187,20 @@ fn is_invisible(c: char) -> bool {
 /// Una sola línea por debajo de todo lo subrayado que esté seguido.
 fn underline(content: &mut Content, pieces: &[Piece], baseline: f32) {
     let (offset, thickness) = Face::Regular.metrics().underline;
-    for run in pieces.chunk_by(|a, b| a.style.underline == b.style.underline) {
+    for run in pieces
+        .chunk_by(|a, b| a.style.underline == b.style.underline && a.style.size == b.style.size)
+    {
         if !run[0].style.underline {
             continue;
         }
+        let size = run[0].style.size.points();
         let last = &run[run.len() - 1];
         let start = run[0].x;
         // Los espacios que quedan fuera del margen no se subrayan.
         let end = (last.x + last.width).min(TEXT_WIDTH);
         if end > start {
-            let y = baseline - (offset + thickness / 2.0) * FONT_SIZE;
-            content.rect(MARGIN + start, y, end - start, thickness * FONT_SIZE);
+            let y = baseline - (offset + thickness / 2.0) * size;
+            content.rect(MARGIN + start, y, end - start, thickness * size);
             content.fill_nonzero();
         }
     }

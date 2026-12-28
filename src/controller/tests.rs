@@ -141,15 +141,15 @@ fn seleccionar_con_el_puntero() {
     let shown = Rect::from_min_size(Pos2::ZERO, vec2(1100.0, 800.0));
     // La hoja está centrada: se busca el primer renglón de arriba hacia abajo.
     let left = (shown.width() - PAGE_WIDTH * 4.0 / 3.0) / 2.0 + MARGIN * 4.0 / 3.0;
-    let x = |offset| w.editor().layout().caret(Position::new(0, offset)).x - MARGIN;
+    let x = |offset| w.editor().layout().baseline(Position::new(0, offset)).x - MARGIN;
     let (from, to) = (x(4) * 4.0 / 3.0 + left, x(11) * 4.0 / 3.0 + left);
-    w.mouse(pos2(from, 145.0), true);
-    w.mouse(pos2(from, 145.0), false);
+    w.mouse(pos2(from, 187.0), true);
+    w.mouse(pos2(from, 187.0), false);
     assert_eq!(w.editor().cursor(), Position::new(0, 4));
     w.time += 1.0;
-    w.mouse(pos2(from, 145.0), true);
-    w.frame(vec![Event::PointerMoved(pos2(to, 145.0))]);
-    w.mouse(pos2(to, 145.0), false);
+    w.mouse(pos2(from, 187.0), true);
+    w.frame(vec![Event::PointerMoved(pos2(to, 187.0))]);
+    w.mouse(pos2(to, 187.0), false);
     assert_eq!(w.editor().selected().to_plain(), "palabra");
     w.key(Key::B, CTRL);
     let bold = w.editor().text().chars().filter(|c| c.style.bold).count();
@@ -231,4 +231,51 @@ fn el_cursor_siempre_queda_a_la_vista() {
     w.key(Key::Home, CTRL);
     w.frame(Vec::new());
     assert_eq!(w.app.view.page(), 0);
+}
+
+#[test]
+fn cambiar_el_tamaño_de_letra() {
+    let mut w = Window::new();
+    let points = |w: &Window| w.editor().size().map(Size::points);
+    let shift = CTRL | Modifiers::SHIFT;
+    w.write("Hola");
+    w.key(Key::A, CTRL);
+    w.key(Key::Colon, shift);
+    assert_eq!(points(&w), Some(14.0));
+    w.key(Key::Semicolon, shift);
+    w.key(Key::Semicolon, shift);
+    assert_eq!(points(&w), Some(11.0));
+
+    // Escribirlo en el campo de la barra: lo que se teclea no va al documento.
+    let field = pos2(25.0, 58.0);
+    w.mouse(field, true);
+    w.mouse(field, false);
+    assert!(w.app.view.is_typing_size());
+    w.write("2");
+    w.write("0,5");
+    assert_eq!((w.text().as_str(), points(&w)), ("Hola", Some(11.0)));
+    w.key(Key::Enter, Modifiers::NONE);
+    w.frame(Vec::new());
+    assert!(!w.app.view.is_typing_size());
+    assert_eq!((w.text().as_str(), points(&w)), ("Hola", Some(20.5)));
+    // Y después se sigue escribiendo en el documento.
+    w.key(Key::End, Modifiers::NONE);
+    w.write("!");
+    assert_eq!(w.text(), "Hola!");
+
+    // Con Esc no cambia nada; al hacer clic en la hoja, sí.
+    for (leave, expected) in [(true, 20.5), (false, 30.0)] {
+        w.mouse(field, true);
+        w.mouse(field, false);
+        w.write("30");
+        if leave {
+            w.key(Key::Escape, Modifiers::NONE);
+        } else {
+            w.mouse(pos2(550.0, 500.0), true);
+            w.mouse(pos2(550.0, 500.0), false);
+        }
+        w.frame(Vec::new());
+        assert!(!w.app.view.is_typing_size());
+        assert_eq!(points(&w), Some(expected));
+    }
 }

@@ -1,6 +1,6 @@
 //! Deshacer y rehacer.
 
-use super::text::{Position, Text};
+use super::text::{Position, Style, Text};
 
 /// Cursor y otra punta de la selección.
 pub type Caret = (Position, Position);
@@ -19,6 +19,8 @@ pub struct Change {
     pub start: Position,
     pub removed: Text,
     pub inserted: Text,
+    /// Marca del párrafo en el que termina el cambio, antes y después, si cambió.
+    pub mark: Option<(Style, Style)>,
     pub before: Caret,
     pub after: Caret,
     pub kind: Kind,
@@ -90,7 +92,8 @@ impl History {
 
 /// Une a `last` un cambio que lo continúa. Se deshace de a una palabra.
 fn merge(last: &mut Change, new: &Change) -> bool {
-    if last.kind != new.kind {
+    // Un cambio de marca cierra el paso: el párrafo del final ya puede ser otro.
+    if last.kind != new.kind || last.mark.is_some() {
         return false;
     }
     match new.kind {
@@ -122,6 +125,7 @@ fn merge(last: &mut Change, new: &Change) -> bool {
         }
         Kind::Single => return false,
     }
+    last.mark = new.mark;
     last.after = new.after;
     true
 }

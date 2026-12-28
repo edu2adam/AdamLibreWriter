@@ -7,9 +7,11 @@ use crate::model::document::OpenDocument;
 use crate::model::editor::Editor;
 use crate::model::fonts::Face;
 use crate::model::layout::{
-    FONT_SIZE, Layout, Line, MARGIN, PAGE_HEIGHT, PAGE_WIDTH, Point, TEXT_WIDTH, line_height,
+    Layout, Line, MARGIN, PAGE_HEIGHT, PAGE_WIDTH, Point, TEXT_WIDTH, ascent,
 };
-use crate::model::text::{Attribute, Position};
+use crate::model::text::{Attribute, Position, Style};
+use eframe::egui::emath::TSTransform;
+use eframe::egui::epaint::TextShape;
 use eframe::egui::{
     self, Color32, CursorIcon, EventFilter, FontId, Id, Pos2, Rect, Sense, Vec2, pos2, vec2,
 };
@@ -24,6 +26,9 @@ const INK: Color32 = Color32::BLACK;
 const SELECTION: Color32 = Color32::from_rgb(173, 206, 250);
 /// Segundos que el cursor está visible, y otros tantos oculto.
 const BLINK: f64 = 0.53;
+/// Tamaño, en píxeles, hasta el que egui dibuja bien cada letra. Las más grandes se dibujan
+/// con este y se amplían: si no, no aparecerían.
+const MAX_PIXELS: f32 = 256.0;
 
 /// Lo que se terminó viendo en un cuadro.
 #[derive(Clone, Copy)]
@@ -179,13 +184,13 @@ impl View {
             }
             // De un documento que recién aparece no se sabe dónde quedó.
             Some(Follow::Caret) if shown.is_some() => {
-                let caret = document.editor.layout().caret(document.editor.cursor());
+                let (caret, height) = document.editor.caret();
                 let left = (content.x.max(view.width()) - PAGE_WIDTH * scale) / 2.0;
                 let x = left + caret.x * scale;
                 let y = (GAP + caret.page as f32 * (PAGE_HEIGHT + GAP) + caret.y) * scale;
-                let room = vec2(24.0, line_height() * scale * 0.5);
+                let room = vec2(24.0, 9.0 * scale);
                 offset.x = offset.x.min(x - room.x).max(x + room.x - view.width());
-                let bottom = y + line_height() * scale + room.y;
+                let bottom = y + height * scale + room.y;
                 offset.y = offset.y.max(bottom - view.height()).min(y - room.y);
             }
             _ => {}
@@ -208,7 +213,11 @@ impl View {
         let response = ui.interact(view, id, Sense::click_and_drag());
         // Siempre se puede escribir, salvo que haya un diálogo o un menú abierto.
         if !model.is_asking() && !egui::Popup::is_any_open(ui.ctx()) {
+            let typing_size = self.is_typing_size();
             ui.memory_mut(|m| {
+                if typing_size {
+                    return;
+                }
                 if !m.has_focus(id) {
                     m.request_focus(id);
                 }
@@ -267,17 +276,18 @@ impl View {
         view: Rect,
     ) {
         let scale = placement.scale;
-        let mut top = placement.to_screen(editor.layout().caret(editor.cursor()));
-        let height = line_height() * scale;
+        let (caret, height) = editor.caret();
+        let mut top = placement.to_screen(caret);
+        let height = height * scale;
         let painter = ui.painter().with_clip_rect(view);
 
         // Lo que se está componiendo se muestra en el lugar, subrayado.
         if !model.composing.is_empty() {
-            let font = FontId::new(FONT_SIZE * scale, family(Face::Regular));
-            let galley = painter.layout_no_wrap(model.composing.clone(), font, INK);
-            let rect = Rect::from_min_size(top, vec2(galley.size().x, height));
+            let style = editor.style();
+            let shape = text_shape(&painter, top, &model.composing, style, scale);
+            let rect = Rect::from_min_size(top, vec2(shape.galley.size().x, height));
             painter.rect_filled(rect, 0.0, PAPER);
-            painter.galley(top, galley, INK);
+            painter.add(shape);
             let line = egui::Stroke::new(1.0, INK);
             painter.hline(rect.x_range(), rect.max.y - 1.0, line);
             top.x = rect.max.x;
@@ -292,7 +302,7 @@ impl View {
             ui.data_mut(|d| d.insert_temp(id, editor.cursor()));
             self.caret_moved = now;
         }
-        if !focused || model.is_asking() {
+        if !focused || model.is_asking() || self.is_typing_size() {
             return;
         }
         let phase = (now - self.caret_moved) % (2.0 * BLINK);
@@ -354,9 +364,9 @@ fn draw_page(ui: &egui::Ui, editor: &Editor, placement: Placement, page: usize, 
     painter.rect_filled(rect, 0.0, PAPER);
 
     let layout: &Layout = editor.layout();
-    let height = line_height() * placement.scale;
     for (paragraph, line, y) in layout.page_lines(page) {
         let corner = rect.min + vec2(MARGIN, y) * placement.scale;
+        let height = line.height * placement.scale;
         if corner.y + height < view.min.y || corner.y > view.max.y {
             continue;
         }
@@ -387,35 +397,56 @@ fn draw_selection(
     if to > from {
         let rect = Rect::from_min_max(
             corner + vec2(from * scale, 0.0),
-            corner + vec2(to, line_height()) * scale,
+            corner + vec2(to, line.height) * scale,
         );
         painter.rect_filled(rect, 0.0, SELECTION);
     }
 }
 
+/// Un texto con su esquina de arriba a la izquierda en `pos`.
+fn text_shape(
+    painter: &egui::Painter,
+    pos: Pos2,
+    text: &str,
+    style: Style,
+    scale: f32,
+) -> TextShape {
+    let size = style.size.points() * scale;
+    let limit = MAX_PIXELS / painter.pixels_per_point();
+    let font = FontId::new(size.min(limit), family(Face::of(style)));
+    let galley = painter.layout_no_wrap(text.to_owned(), font, INK);
+    let mut shape = TextShape::new(Pos2::ZERO, galley, INK);
+    if size > limit {
+        shape.transform(TSTransform::from_scaling(size / limit));
+    }
+    shape.pos = pos;
+    shape
+}
+
 fn draw_line(painter: &egui::Painter, line: &Line, corner: Pos2, scale: f32) {
     for piece in &line.pieces {
         if !piece.glyphs.is_empty() && !piece.text.trim().is_empty() {
-            let font = FontId::new(FONT_SIZE * scale, family(Face::of(piece.style)));
-            let galley = painter.layout_no_wrap(piece.text.clone(), font, INK);
-            painter.galley(corner + vec2(piece.x * scale, 0.0), galley, INK);
+            // Todas se apoyan en la misma línea de base.
+            let down = line.ascent - ascent(piece.style.size);
+            let pos = corner + vec2(piece.x, down) * scale;
+            painter.add(text_shape(painter, pos, &piece.text, piece.style, scale));
         }
     }
     // Una sola línea por debajo de todo lo subrayado que esté seguido, como en el PDF.
-    let metrics = Face::Regular.metrics();
-    let (offset, thickness) = metrics.underline;
+    let (offset, thickness) = Face::Regular.metrics().underline;
     for run in line
         .pieces
-        .chunk_by(|a, b| a.style.underline == b.style.underline)
+        .chunk_by(|a, b| a.style.underline == b.style.underline && a.style.size == b.style.size)
     {
         if !run[0].style.underline {
             continue;
         }
+        let size = run[0].style.size.points();
         let last = &run[run.len() - 1];
         let end = (last.x + last.width).min(TEXT_WIDTH);
         if end > run[0].x {
-            let y = (metrics.ascent + offset) * FONT_SIZE * scale;
-            let stroke = egui::Stroke::new((thickness * FONT_SIZE * scale).max(1.0), INK);
+            let y = (line.ascent + offset * size) * scale;
+            let stroke = egui::Stroke::new((thickness * size * scale).max(1.0), INK);
             let from = corner.x + run[0].x * scale;
             painter.hline(from..=corner.x + end * scale, corner.y + y, stroke);
         }

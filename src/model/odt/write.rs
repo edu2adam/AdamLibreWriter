@@ -2,8 +2,8 @@
 
 use super::MIME;
 use crate::model::fonts::FAMILY;
-use crate::model::layout::{FONT_SIZE, MARGIN, PAGE_HEIGHT, PAGE_WIDTH};
-use crate::model::text::{LINE_BREAK, Paragraph, Style, Text};
+use crate::model::layout::{MARGIN, PAGE_HEIGHT, PAGE_WIDTH};
+use crate::model::text::{LINE_BREAK, Paragraph, Size, Style, Text};
 use quick_xml::escape::escape;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -57,31 +57,34 @@ pub fn write(text: &Text, title: &str) -> Vec<u8> {
 /// Hoja, márgenes, tipografía y tamaño.
 fn styles() -> String {
     format!(
-        r#"{HEADER}<office:document-styles {NAMESPACES}><office:font-face-decls><style:font-face style:name="{FAMILY}" svg:font-family="'{FAMILY}'" style:font-family-generic="roman" style:font-pitch="variable"/></office:font-face-decls><office:styles><style:default-style style:family="paragraph"><style:paragraph-properties fo:margin-top="0cm" fo:margin-bottom="0cm" fo:orphans="0" fo:widows="0" style:tab-stop-distance="1.25cm" style:writing-mode="page"/><style:text-properties style:font-name="{FAMILY}" fo:font-size="{FONT_SIZE}pt" style:letter-kerning="true" fo:hyphenate="false"/></style:default-style><style:style style:name="Standard" style:family="paragraph" style:class="text"/></office:styles><office:automatic-styles><style:page-layout style:name="Hoja"><style:page-layout-properties fo:page-width="{PAGE_WIDTH}pt" fo:page-height="{PAGE_HEIGHT}pt" style:print-orientation="portrait" fo:margin-top="{MARGIN}pt" fo:margin-bottom="{MARGIN}pt" fo:margin-left="{MARGIN}pt" fo:margin-right="{MARGIN}pt"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="Hoja"/></office:master-styles></office:document-styles>"#
+        r#"{HEADER}<office:document-styles {NAMESPACES}><office:font-face-decls><style:font-face style:name="{FAMILY}" svg:font-family="'{FAMILY}'" style:font-family-generic="roman" style:font-pitch="variable"/></office:font-face-decls><office:styles><style:default-style style:family="paragraph"><style:paragraph-properties fo:margin-top="0cm" fo:margin-bottom="0cm" fo:orphans="0" fo:widows="0" style:tab-stop-distance="1.25cm" style:writing-mode="page"/><style:text-properties style:font-name="{FAMILY}" fo:font-size="{}pt" style:letter-kerning="true" fo:hyphenate="false"/></style:default-style><style:style style:name="Standard" style:family="paragraph" style:class="text"/></office:styles><office:automatic-styles><style:page-layout style:name="Hoja"><style:page-layout-properties fo:page-width="{PAGE_WIDTH}pt" fo:page-height="{PAGE_HEIGHT}pt" style:print-orientation="portrait" fo:margin-top="{MARGIN}pt" fo:margin-bottom="{MARGIN}pt" fo:margin-left="{MARGIN}pt" fo:margin-right="{MARGIN}pt"/></style:page-layout></office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="Hoja"/></office:master-styles></office:document-styles>"#,
+        Size::default().points()
     )
 }
 
 fn content(text: &Text) -> String {
     let plain = Style::default();
     let used: BTreeSet<Style> = text.chars().map(|c| c.style).collect();
+    // Los párrafos vacíos no tienen letras: su formato va en un estilo de párrafo.
+    let empty = text.paragraphs().iter().filter(|p| p.chars.is_empty());
+    let marks: BTreeSet<Style> = empty.map(|p| p.mark).collect();
     let mut out =
         format!("{HEADER}<office:document-content {NAMESPACES}><office:automatic-styles>");
     for style in used.into_iter().filter(|s| *s != plain) {
         let _ = write!(
             out,
-            r#"<style:style style:name="{}" style:family="text"><style:text-properties"#,
+            r#"<style:style style:name="T{}" style:family="text">"#,
             name(style)
         );
-        if style.bold {
-            out += r#" fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold""#;
-        }
-        if style.italic {
-            out += r#" fo:font-style="italic" style:font-style-asian="italic" style:font-style-complex="italic""#;
-        }
-        if style.underline {
-            out += r#" style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color""#;
-        }
-        out += "/></style:style>";
+        write_properties(&mut out, style);
+    }
+    for style in marks.into_iter().filter(|s| *s != plain) {
+        let _ = write!(
+            out,
+            r#"<style:style style:name="P{}" style:family="paragraph" style:parent-style-name="Standard">"#,
+            name(style)
+        );
+        write_properties(&mut out, style);
     }
     out += "</office:automatic-styles><office:body><office:text>";
     for paragraph in text.paragraphs() {
@@ -91,8 +94,31 @@ fn content(text: &Text) -> String {
     out
 }
 
+/// Lo que tiene un estilo distinto de lo común, y el cierre de su definición.
+fn write_properties(out: &mut String, style: Style) {
+    *out += "<style:text-properties";
+    if style.bold {
+        *out += r#" fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold""#;
+    }
+    if style.italic {
+        *out += r#" fo:font-style="italic" style:font-style-asian="italic" style:font-style-complex="italic""#;
+    }
+    if style.underline {
+        *out += r#" style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color""#;
+    }
+    if style.size != Size::default() {
+        let size = style.size.points();
+        let _ = write!(
+            out,
+            r#" fo:font-size="{size}pt" style:font-size-asian="{size}pt" style:font-size-complex="{size}pt""#
+        );
+    }
+    *out += "/></style:style>";
+}
+
+/// Nombre de un estilo, que dice lo que tiene: «NC14» es negrita, cursiva, 14 puntos.
 fn name(style: Style) -> String {
-    let mut name = "T".to_owned();
+    let mut name = String::new();
     for (on, letter) in [
         (style.bold, 'N'),
         (style.italic, 'C'),
@@ -102,18 +128,26 @@ fn name(style: Style) -> String {
             name.push(letter);
         }
     }
+    if style.size != Size::default() {
+        let _ = write!(name, "{}", style.size.points());
+    }
     name
 }
 
 fn write_paragraph(out: &mut String, paragraph: &Paragraph) {
+    if paragraph.chars.is_empty() && paragraph.mark != Style::default() {
+        let name = name(paragraph.mark);
+        let _ = write!(out, r#"<text:p text:style-name="P{name}"/>"#);
+        return;
+    }
     *out += r#"<text:p text:style-name="Standard">"#;
     // En XML varios espacios seguidos valen por uno, y los del principio no cuentan: esos
     // se escriben como un elemento aparte.
     let mut after_space = true;
-    for run in paragraph.chunk_by(|a, b| a.style == b.style) {
+    for run in paragraph.chars.chunk_by(|a, b| a.style == b.style) {
         let style = run[0].style;
         if style != Style::default() {
-            let _ = write!(out, r#"<text:span text:style-name="{}">"#, name(style));
+            let _ = write!(out, r#"<text:span text:style-name="T{}">"#, name(style));
         }
         let mut literal = String::new();
         for same in run.chunk_by(|a, b| a.ch == ' ' && b.ch == ' ') {

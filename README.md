@@ -2,21 +2,23 @@
 
 Procesador de texto escrito en Rust, inspirado en LibreOffice Writer y con la interfaz de AdamPDFreader.
 
-## Qué hace (versión 0.1.0)
+## Qué hace (versión 0.2.0)
 
 - Escribir en hojas A4, con negrita, cursiva y subrayado.
+- Tamaño de letra de 2 a 400 puntos, también con decimales: se elige de la lista, se escribe o se cambia de a un paso.
 - Guardar y abrir documentos **.odt** (OpenDocument), el formato de LibreOffice Writer. También los abren Word y Google Docs.
 - Guardar como **PDF**, con las mismas páginas y renglones que se ven en la pantalla. El texto se puede buscar y copiar.
 - Deshacer y rehacer, copiar y pegar, varias pestañas, documentos recientes, zoom y los 35 temas de AdamPDFreader.
 - Avisa antes de cerrar con cambios sin guardar, y no pisa un archivo que otro programa modificó.
 
-Si se abre un .odt con cosas que el programa todavía no maneja (imágenes, tablas, tamaños de letra…), muestra el texto, avisa qué falta y al guardar pide otro nombre, para no arruinar el original.
+Si se abre un .odt con cosas que el programa todavía no maneja (imágenes, tablas, colores…), muestra el texto, avisa qué falta y al guardar pide otro nombre, para no arruinar el original.
 
 ### Atajos
 
 | Tecla | Acción |
 |---|---|
 | Ctrl+B / Ctrl+I / Ctrl+U | Negrita / cursiva / subrayado |
+| Ctrl+Mayús+. / Ctrl+Mayús+, | Agrandar / achicar la letra |
 | Ctrl+N / Ctrl+O | Documento nuevo / abrir |
 | Ctrl+S / Ctrl+Mayús+S | Guardar / guardar como |
 | Ctrl+Mayús+E | Guardar como PDF |
@@ -35,6 +37,21 @@ Si se abre un .odt con cosas que el programa todavía no maneja (imágenes, tabl
 Hace falta [Rust](https://rustup.rs) 1.95 o posterior y, en Windows, "Desarrollo para el escritorio con C++" de Visual Studio: lo mismo que para AdamPDFreader.
 
 En Windows, doble clic en `compilar.bat`: la opción 3 compila y abre el programa. El `.exe` queda en `dist`. En cualquier sistema también sirve `cargo run --release`, y `cargo test` para las pruebas.
+
+### Con GitHub
+
+En cada push, `.github/workflows/compilar.yml` prueba y compila el programa para Windows, Windows ARM, Linux y Mac. Los archivos se descargan desde la pestaña *Actions* → ejecución → *Artifacts*.
+
+Para publicar una versión se sube su etiqueta, con el mismo número que `Cargo.toml`:
+
+```
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+GitHub espera a que termine la compilación de ese commit y crea el *Release* con los programas. Si algo falla, no publica nada. La versión de Mac es la excepción: si falla, se publican las demás.
+
+En Mac la aplicación no lleva firma de Apple: la primera vez hay que autorizarla en *Ajustes del Sistema → Privacidad y seguridad*.
 
 ## Cómo está organizado
 

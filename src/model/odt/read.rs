@@ -2,8 +2,7 @@
 
 use super::MIME;
 use crate::model::fonts::FAMILY;
-use crate::model::layout::FONT_SIZE;
-use crate::model::text::{Char, LINE_BREAK, Paragraph, Style, Text, clean};
+use crate::model::text::{Char, LINE_BREAK, Paragraph, Size, Style, Text, clean};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use std::collections::{BTreeSet, HashMap};
@@ -35,7 +34,7 @@ impl Lost {
             Self::Lists => "listas",
             Self::Notes => "notas o comentarios",
             Self::HeadersAndFooters => "encabezados o pies de página",
-            Self::Formatting => "tipografías, tamaños, colores, títulos o alineación",
+            Self::Formatting => "tipografías, colores, títulos o alineación",
             Self::Links => "enlaces",
             Self::Other => "campos o cambios registrados",
         }
@@ -84,6 +83,48 @@ pub fn read(data: &[u8]) -> Result<Read, String> {
     })
 }
 
+/// Tamaño de letra, como puede venir en el archivo.
+#[derive(Clone, Copy)]
+enum FontSize {
+    Points(f32),
+    /// En relación al del estilo del que deriva.
+    Relative(f32),
+}
+
+impl FontSize {
+    fn parse(value: &str) -> Option<Self> {
+        let split = value.find(|c: char| c.is_alphabetic() || c == '%')?;
+        let (number, unit) = value.split_at(split);
+        let number: f32 = number.trim().parse().ok()?;
+        let points = match unit {
+            "%" => return Some(Self::Relative(number / 100.0)),
+            "pt" => 1.0,
+            "pc" => 12.0,
+            "px" => 0.75,
+            "in" => 72.0,
+            "cm" => 72.0 / 2.54,
+            "mm" => 72.0 / 25.4,
+            _ => return None,
+        };
+        Some(Self::Points(number * points))
+    }
+
+    /// El que resulta si el del estilo del que deriva es `base`.
+    fn over(self, base: Self) -> Self {
+        match (self, base) {
+            (Self::Points(_), _) => self,
+            (Self::Relative(a), Self::Points(b)) => Self::Points(a * b),
+            (Self::Relative(a), Self::Relative(b)) => Self::Relative(a * b),
+        }
+    }
+
+    fn resolve(self, base: Size) -> Size {
+        match self.over(Self::Points(base.points())) {
+            Self::Points(points) | Self::Relative(points) => Size::from_points(points),
+        }
+    }
+}
+
 /// Lo que define un estilo. Lo que no dice, lo toma del estilo del que deriva.
 #[derive(Clone, Default)]
 struct Definition {
@@ -91,6 +132,7 @@ struct Definition {
     bold: Option<bool>,
     italic: Option<bool>,
     underline: Option<bool>,
+    size: Option<FontSize>,
     /// Tiene algo que este programa no muestra.
     lossy: bool,
 }
@@ -105,7 +147,7 @@ struct Parser {
     found_body: bool,
     paragraphs: Vec<Paragraph>,
     /// Párrafo que se está leyendo.
-    current: Option<Paragraph>,
+    current: Option<Vec<Char>>,
     /// Estilo de cada elemento abierto dentro del párrafo.
     spans: Vec<Style>,
     after_space: bool,
@@ -182,6 +224,7 @@ impl Parser {
                 result.bold = style.bold.unwrap_or(result.bold);
                 result.italic = style.italic.unwrap_or(result.italic);
                 result.underline = style.underline.unwrap_or(result.underline);
+                result.size = style.size.map_or(result.size, |s| s.resolve(result.size));
                 self.spans.push(result);
             }
             b"text:s" => {
@@ -242,8 +285,9 @@ impl Parser {
     fn close(&mut self, name: &[u8]) {
         match name {
             b"text:p" | b"text:h" if self.in_body => {
-                if let Some(paragraph) = self.current.take() {
-                    self.paragraphs.push(compose(paragraph));
+                if let Some(chars) = self.current.take() {
+                    let mark = self.spans.first().copied().unwrap_or_default();
+                    self.paragraphs.push(Paragraph::new(compose(chars), mark));
                 }
             }
             b"text:span" if self.in_body => {
@@ -341,6 +385,9 @@ impl Parser {
             bold: style.bold.unwrap_or(false),
             italic: style.italic.unwrap_or(false),
             underline: style.underline.unwrap_or(false),
+            size: style
+                .size
+                .map_or(Size::default(), |s| s.resolve(Size::default())),
         }
     }
 }
@@ -349,6 +396,10 @@ fn merge(result: &mut Definition, base: &Definition) {
     result.bold = result.bold.or(base.bold);
     result.italic = result.italic.or(base.italic);
     result.underline = result.underline.or(base.underline);
+    result.size = match (result.size, base.size) {
+        (Some(own), Some(base)) => Some(own.over(base)),
+        (own, base) => own.or(base),
+    };
     result.lossy |= base.lossy;
 }
 
@@ -368,8 +419,11 @@ fn define(style: &mut Definition, e: &BytesStart) {
             b"fo:font-style" => style.italic = Some(matches!(value, "italic" | "oblique")),
             b"style:text-underline-style" => style.underline = Some(value != "none"),
             b"fo:font-size" => {
-                let size = value.strip_suffix("pt").and_then(|v| v.parse::<f32>().ok());
-                style.lossy |= size != Some(FONT_SIZE);
+                style.size = FontSize::parse(value).or(style.size);
+                // Más grande o más chico de lo que se puede usar acá.
+                let limits = Size::MIN.points()..=Size::MAX.points();
+                style.lossy |=
+                    matches!(style.size, Some(FontSize::Points(p)) if !limits.contains(&p));
             }
             b"style:font-name" | b"fo:font-family" => {
                 // Al repetirse, LibreOffice le agrega un número al nombre.
@@ -397,7 +451,7 @@ fn define(style: &mut Definition, e: &BytesStart) {
 }
 
 /// Une los acentos sueltos a su letra, como al escribir.
-fn compose(paragraph: Paragraph) -> Paragraph {
+fn compose(paragraph: Vec<Char>) -> Vec<Char> {
     if paragraph.iter().all(|c| c.ch < '\u{300}') {
         return paragraph;
     }

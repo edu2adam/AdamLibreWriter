@@ -1,8 +1,8 @@
 //! Edición: cursor, selección, escribir, borrar, dar formato y deshacer.
 
 use super::history::{Change, History, Kind};
-use super::layout::{Layout, Point};
-use super::text::{Attribute, Char, LINE_BREAK, Position, Style, Text};
+use super::layout::{Layout, Point, ascent, line_height};
+use super::text::{Attribute, Char, LINE_BREAK, Paragraph, Position, Size, Style, Text};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -15,6 +15,8 @@ pub enum Motion {
     WordRight,
     /// Renglones hacia abajo, o hacia arriba si es negativo.
     Lines(isize),
+    /// Esa distancia hacia abajo, o hacia arriba si es negativa. Es para Re Pág y Av Pág.
+    Distance(f32),
     LineStart,
     LineEnd,
     ParagraphUp,
@@ -92,9 +94,14 @@ impl Editor {
 
     // --- Cambios ---------------------------------------------------------------------------
 
-    /// Pone un texto en un lugar y rehace solo los renglones que hagan falta.
-    fn put(&mut self, range: Range<Position>, new: &Text) {
+    /// Pone un texto en un lugar y rehace solo los renglones que hagan falta. `mark` es la
+    /// marca nueva del párrafo en el que termina.
+    fn put(&mut self, range: Range<Position>, new: &Text, mark: Option<Style>) {
         self.text.replace(range.clone(), new);
+        if let Some(mark) = mark {
+            let end = new.end_from(range.start);
+            self.text.set_mark(end.paragraph, mark);
+        }
         let old = range.start.paragraph..range.end.paragraph + 1;
         self.layout.update(&self.text, old, new.paragraphs().len());
     }
@@ -106,19 +113,25 @@ impl Editor {
         new: Text,
         kind: Kind,
         caret: Option<(Position, Position)>,
+        mark: Option<Style>,
     ) {
         let removed = self.text.slice(range.clone());
-        self.put(range.clone(), &new);
+        let old = self.text.paragraphs()[range.end.paragraph].mark;
+        let mark = mark.filter(|m| *m != old).map(|m| (old, m));
         let end = new.end_from(range.start);
         let after = caret.unwrap_or((end, end));
-        self.history.push(Change {
-            start: range.start,
-            removed,
-            inserted: new,
-            before: (self.cursor, self.anchor),
-            after,
-            kind,
-        });
+        if removed != new || mark.is_some() {
+            self.put(range.clone(), &new, mark.map(|m| m.1));
+            self.history.push(Change {
+                start: range.start,
+                removed,
+                inserted: new,
+                mark,
+                before: (self.cursor, self.anchor),
+                after,
+                kind,
+            });
+        }
         (self.cursor, self.anchor) = after;
         self.column = None;
     }
@@ -127,7 +140,8 @@ impl Editor {
         if let Some(change) = self.history.undo() {
             let range = change.start..change.inserted.end_from(change.start);
             let (new, caret) = (change.removed.clone(), change.before);
-            self.put(range, &new);
+            let mark = change.mark.map(|m| m.0);
+            self.put(range, &new, mark);
             self.jump(caret);
         }
     }
@@ -136,7 +150,8 @@ impl Editor {
         if let Some(change) = self.history.redo() {
             let range = change.start..change.removed.end_from(change.start);
             let (new, caret) = (change.inserted.clone(), change.after);
-            self.put(range, &new);
+            let mark = change.mark.map(|m| m.1);
+            self.put(range, &new, mark);
             self.jump(caret);
         }
     }
@@ -159,7 +174,7 @@ impl Editor {
         } else {
             Kind::Single
         };
-        self.change(self.selection(), new, kind, None);
+        self.change(self.selection(), new, kind, None, None);
     }
 
     /// Pega texto. Se deshace en un solo paso.
@@ -168,7 +183,7 @@ impl Editor {
             return;
         }
         let end_style = new.chars().last().map(|c| c.style);
-        self.change(self.selection(), new, Kind::Single, None);
+        self.change(self.selection(), new, Kind::Single, None, None);
         self.typing = end_style;
     }
 
@@ -180,23 +195,20 @@ impl Editor {
     /// Empieza otro párrafo, que sigue con el mismo formato.
     pub fn new_paragraph(&mut self) {
         let style = self.style();
-        self.change(
-            self.selection(),
-            Text::paragraph_break(),
-            Kind::Single,
-            None,
-        );
+        let new = Text::paragraph_break(style);
+        self.change(self.selection(), new, Kind::Single, None, Some(style));
         self.typing = Some(style);
     }
 
     /// Pasa al renglón de abajo sin cambiar de párrafo.
     pub fn line_break(&mut self) {
         let style = self.style();
-        let new = Text::new(vec![vec![Char {
+        let line_break = Char {
             ch: LINE_BREAK,
             style,
-        }]]);
-        self.change(self.selection(), new, Kind::Single, None);
+        };
+        let new = Text::new(vec![Paragraph::new(vec![line_break], style)]);
+        self.change(self.selection(), new, Kind::Single, None, None);
     }
 
     /// Borra lo seleccionado o, si no hay nada, hasta donde llevaría ese movimiento.
@@ -212,20 +224,22 @@ impl Editor {
             return;
         }
         // Que lo próximo que se escriba siga con el formato de lo que se borró.
-        let style = self
-            .text
-            .slice(range.clone())
-            .chars()
-            .next()
-            .map(|c| c.style);
-        self.change(range, Text::default(), kind, None);
+        let removed = self.text.slice(range.clone());
+        let style = removed.chars().next().map(|c| c.style);
+        // Si el párrafo queda vacío, ese formato pasa a ser el suyo.
+        let paragraphs = self.text.paragraphs();
+        let rest = paragraphs[range.end.paragraph].chars.len() - range.end.offset;
+        let empty = range.start.offset == 0 && rest == 0;
+        let first = paragraphs[range.start.paragraph].mark;
+        let mark = empty.then(|| style.unwrap_or(first));
+        self.change(range, Text::default(), kind, None, mark);
         self.typing = style;
     }
 
     // --- Formato ---------------------------------------------------------------------------
 
     /// Formato con el que se va a escribir.
-    fn style(&self) -> Style {
+    pub fn style(&self) -> Style {
         if let Some(style) = self.typing {
             return style;
         }
@@ -233,37 +247,95 @@ impl Editor {
         let paragraph = &self.text.paragraphs()[start.paragraph];
         // Al reemplazar una selección se conserva su formato; si no, sigue el de la letra
         // anterior o, al principio del párrafo, el de la que está después.
-        let index = if self.has_selection() {
+        let index = if self.has_selection() && start.offset < paragraph.chars.len() {
             start.offset
         } else {
             start.offset.saturating_sub(1)
         };
-        paragraph.get(index).map(|c| c.style).unwrap_or_default()
+        let found = paragraph.chars.get(index).map(|c| c.style);
+        found.unwrap_or(paragraph.mark)
+    }
+
+    /// Estilos de lo seleccionado: los de sus letras y los de los párrafos vacíos.
+    fn selected_styles(&self) -> impl Iterator<Item = Style> {
+        let Range { start, end } = self.selection();
+        let paragraphs = self.text.paragraphs()[start.paragraph..=end.paragraph].iter();
+        paragraphs.enumerate().flat_map(move |(i, paragraph)| {
+            let count = paragraph.chars.len();
+            let from = if i == 0 { start.offset } else { 0 };
+            let last = start.paragraph + i == end.paragraph;
+            let to = if last { end.offset } else { count };
+            let mark = (count == 0).then_some(paragraph.mark);
+            let chars = paragraph.chars[from..to].iter();
+            chars.map(|c| c.style).chain(mark)
+        })
     }
 
     /// Si el botón de ese formato va marcado.
     pub fn is_on(&self, attribute: Attribute) -> bool {
         if self.has_selection() {
-            let selected = self.selected();
-            let mut styles = selected.chars().map(|c| c.style).peekable();
+            let mut styles = self.selected_styles().peekable();
             styles.peek().is_some() && styles.all(|s| s.has(attribute))
         } else {
             self.style().has(attribute)
         }
     }
 
-    /// Pone o quita un formato a lo seleccionado o, si no hay nada, a lo que se escriba.
+    /// Tamaño de la letra; `None` si en lo seleccionado hay varios.
+    pub fn size(&self) -> Option<Size> {
+        if !self.has_selection() {
+            return Some(self.style().size);
+        }
+        let mut sizes = self.selected_styles().map(|s| s.size);
+        let first = sizes.next().unwrap_or(self.style().size);
+        sizes.all(|s| s == first).then_some(first)
+    }
+
+    /// Cambia el estilo de lo seleccionado o, si no hay nada, de lo que se escriba.
+    fn restyle(&mut self, change: impl Fn(Style) -> Style) {
+        let range = self.selection();
+        let last = &self.text.paragraphs()[range.end.paragraph];
+        let (empty, mark) = (last.chars.is_empty(), last.mark);
+        if self.has_selection() {
+            let new = self.text.slice(range.clone()).restyled(&change);
+            let caret = Some((self.cursor, self.anchor));
+            let mark = empty.then(|| change(mark));
+            self.change(range, new, Kind::Single, caret, mark);
+            self.typing = None;
+        } else if empty {
+            let mark = change(self.style());
+            self.change(range, Text::default(), Kind::Single, None, Some(mark));
+            self.typing = None;
+        } else {
+            self.typing = Some(change(self.style()));
+        }
+    }
+
+    /// Pone o quita un formato.
     pub fn toggle(&mut self, attribute: Attribute) {
         let on = !self.is_on(attribute);
-        let selected = self.selected();
-        if selected.chars().next().is_none() {
-            self.typing = Some(self.style().with(attribute, on));
-            return;
-        }
-        let caret = Some((self.cursor, self.anchor));
-        let new = selected.with(attribute, on);
-        self.change(self.selection(), new, Kind::Single, caret);
-        self.typing = None;
+        self.restyle(|style| style.with(attribute, on));
+    }
+
+    pub fn set_size(&mut self, size: Size) {
+        self.restyle(|style| Style { size, ..style });
+    }
+
+    /// Agranda o achica. Si hay varios tamaños, cada uno cambia al que le sigue.
+    pub fn step_size(&mut self, bigger: bool) {
+        self.restyle(|style| Style {
+            size: style.size.step(bigger),
+            ..style
+        });
+    }
+
+    /// Lugar del cursor (la punta de arriba) y su alto: el de lo que se escriba, sin pasarse
+    /// del renglón.
+    pub fn caret(&self) -> (Point, f32) {
+        let size = self.style().size.min(self.layout.line_size(self.cursor));
+        let mut point = self.layout.baseline(self.cursor);
+        point.y -= ascent(size);
+        (point, line_height(size))
     }
 
     // --- Cursor ----------------------------------------------------------------------------
@@ -291,9 +363,9 @@ impl Editor {
             }
         }
         let column = match motion {
-            Motion::Lines(_) => Some(
+            Motion::Lines(_) | Motion::Distance(_) => Some(
                 self.column
-                    .unwrap_or_else(|| self.layout.caret(self.cursor).x),
+                    .unwrap_or_else(|| self.layout.baseline(self.cursor).x),
             ),
             _ => None,
         };
@@ -306,14 +378,15 @@ impl Editor {
     /// A dónde lleva un movimiento.
     fn target(&self, motion: Motion) -> Position {
         let Position { paragraph, offset } = self.cursor;
-        let chars = &self.text.paragraphs()[paragraph];
+        let chars = &self.text.paragraphs()[paragraph].chars;
         let count = self.text.paragraphs().len();
         match motion {
             Motion::Left | Motion::WordLeft if offset == 0 => {
                 if paragraph == 0 {
                     return self.cursor;
                 }
-                Position::new(paragraph - 1, self.text.paragraphs()[paragraph - 1].len())
+                let previous = &self.text.paragraphs()[paragraph - 1];
+                Position::new(paragraph - 1, previous.chars.len())
             }
             Motion::Right | Motion::WordRight if offset == chars.len() => {
                 if paragraph + 1 == count {
@@ -352,9 +425,18 @@ impl Editor {
                 }
                 Position::new(paragraph, i)
             }
-            Motion::Lines(delta) => {
+            Motion::Lines(_) | Motion::Distance(_) => {
                 let line = self.layout.line_of(self.cursor);
                 let last = self.layout.line_count() - 1;
+                let delta = match motion {
+                    Motion::Distance(d) => match self.layout.line_at_distance(line, d) {
+                        // Ya está en la punta.
+                        to if to == line => d.signum() as isize,
+                        to => to as isize - line as isize,
+                    },
+                    Motion::Lines(delta) => delta,
+                    _ => 0,
+                };
                 match line.checked_add_signed(delta) {
                     // En la primera línea, subir lleva al principio; en la última, bajar
                     // lleva al final.
@@ -363,7 +445,7 @@ impl Editor {
                     to => {
                         let x = self
                             .column
-                            .unwrap_or_else(|| self.layout.caret(self.cursor).x);
+                            .unwrap_or_else(|| self.layout.baseline(self.cursor).x);
                         self.layout.at_line(to.unwrap_or(0).min(last), x)
                     }
                 }
@@ -393,7 +475,7 @@ impl Editor {
 
     pub fn select_word(&mut self, at: Position) {
         let at = self.text.clamp(at);
-        let chars = &self.text.paragraphs()[at.paragraph];
+        let chars = &self.text.paragraphs()[at.paragraph].chars;
         // En el borde de una palabra se prefiere la palabra, no el espacio.
         let is_word = |i: usize| chars.get(i).is_some_and(|c| class(*c) == Class::Word);
         let index = if !is_word(at.offset) && at.offset > 0 && is_word(at.offset - 1) {
@@ -418,7 +500,7 @@ impl Editor {
 
     pub fn select_paragraph(&mut self, at: Position) {
         let at = self.text.clamp(at);
-        let end = self.text.paragraphs()[at.paragraph].len();
+        let end = self.text.paragraphs()[at.paragraph].chars.len();
         self.place(Position::new(at.paragraph, 0), false);
         self.place(Position::new(at.paragraph, end), true);
     }
@@ -617,23 +699,101 @@ mod tests {
         };
         for _ in 0..3000 {
             let p = at(random(6), random(60));
-            match random(9) {
+            match random(11) {
                 0 | 1 => e.place(p, random(2) == 0),
                 2 => e.insert(["x", " ", "palabra larga ", "ñ"][random(4)]),
                 3 => e.new_paragraph(),
                 4 => e.erase([Motion::Left, Motion::WordRight][random(2)]),
                 5 => e.toggle([Attribute::Bold, Attribute::Italic][random(2)]),
+                9 => e.set_size(Size::from_points([8.0, 12.0, 60.0][random(3)])),
+                10 => e.step_size(random(2) == 0),
                 6 => e.undo(),
                 7 => e.redo(),
                 _ => e.move_cursor(Motion::Lines(random(5) as isize - 2), false),
             }
             assert_eq!(e.text().clamp(e.cursor()), e.cursor());
-            assert_eq!(e.layout().line_count(), Layout::new(e.text()).line_count());
+            assert!(
+                *e.layout() == Layout::new(e.text()),
+                "el paginado no coincide"
+            );
         }
+        let last = e.text().clone();
+        let mut steps = 0;
+        while e.can_undo() {
+            e.undo();
+            steps += 1;
+        }
+        assert_eq!(*e.text(), Text::plain(start, Style::default()));
+        for _ in 0..steps {
+            e.redo();
+        }
+        assert_eq!(*e.text(), last);
         while e.can_undo() {
             e.undo();
         }
-        assert_eq!(e.text().to_plain(), start);
         assert!(!e.is_modified());
+    }
+
+    #[test]
+    fn tamaño_de_letra() {
+        let points = |e: &Editor| e.size().map(Size::points);
+        let mut e = editor("uno dos\n\ntres");
+        e.select_word(at(0, 1));
+        e.set_size(Size::from_points(20.0));
+        assert_eq!(points(&e), Some(20.0));
+        e.select_all();
+        assert_eq!(points(&e), None, "hay varios");
+        e.step_size(true);
+        let sizes: Vec<f32> = e.text().chars().map(|c| c.style.size.points()).collect();
+        assert_eq!(sizes[..5], [22.0, 22.0, 22.0, 14.0, 14.0]);
+        e.set_size(Size::from_points(30.0));
+        assert_eq!(points(&e), Some(30.0), "también el párrafo vacío");
+        e.place(at(1, 0), false);
+        assert_eq!(points(&e), Some(30.0));
+        for _ in 0..3 {
+            e.undo();
+        }
+        assert!(!e.is_modified());
+        assert_eq!(*e.text(), Text::plain("uno dos\n\ntres", Style::default()));
+    }
+
+    #[test]
+    fn el_tamaño_sigue_en_los_párrafos_vacíos() {
+        let points = |e: &Editor| e.size().map(Size::points);
+        let mut e = editor("");
+        e.set_size(Size::from_points(24.0));
+        let tall = e.caret().1;
+        assert!(tall > 27.0 && tall < 28.0);
+        e.insert("a");
+        e.new_paragraph();
+        e.new_paragraph();
+        assert_eq!(e.caret().1, tall);
+        e.place(at(0, 0), false);
+        e.place(at(1, 0), false);
+        assert_eq!(points(&e), Some(24.0), "aunque se vaya y se vuelva");
+        // Al vaciar un párrafo tampoco se pierde.
+        let mut e = editor("abc");
+        e.select_all();
+        e.set_size(Size::from_points(40.0));
+        e.erase(Motion::Left);
+        assert_eq!(points(&e), Some(40.0));
+        e.undo();
+        e.undo();
+        assert_eq!(
+            (e.text().to_plain().as_str(), points(&e)),
+            ("abc", Some(12.0))
+        );
+        // Elegir el mismo tamaño no es un cambio.
+        e.select_all();
+        e.set_size(Size::default());
+        assert!(!e.is_modified());
+    }
+
+    #[test]
+    fn escribir_lo_mismo_que_estaba_seleccionado() {
+        let mut e = editor("abc");
+        e.select_all();
+        e.insert("abc");
+        assert!(!e.has_selection() && e.cursor() == at(0, 3));
     }
 }

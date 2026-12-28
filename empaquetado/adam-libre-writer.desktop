@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=AdamLibreWriter
+Comment=Procesador de texto
+Exec=AdamLibreWriter %F
+Icon=adam-libre-writer
+Terminal=false
+Categories=Office;WordProcessor;
+MimeType=application/vnd.oasis.opendocument.text;

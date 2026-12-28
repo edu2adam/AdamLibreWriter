@@ -1,13 +1,11 @@
-//! Barra principal, menú, y controles de página y zoom.
+//! Barra principal: archivo, deshacer, página, zoom y menú. El formato va en `format_bar`.
 
-use super::{View, family, file_name, theme};
+use super::{View, file_name, theme};
 use crate::controller::{Command, Commands};
 use crate::model::Model;
 use crate::model::document::OpenDocument;
-use crate::model::fonts::Face;
-use crate::model::text::Attribute;
 use crate::model::themes::{THEMES, Theme, ThemeChoice};
-use eframe::egui::{self, Align, Button, FontId, Layout, RichText, Sense, vec2};
+use eframe::egui::{self, Align, Button, Layout, RichText, Sense, vec2};
 
 impl View {
     pub(super) fn toolbar(
@@ -62,8 +60,6 @@ impl View {
                 {
                     out.push(Command::ExportPdf);
                 }
-                ui.separator();
-                format_controls(ui, document, out);
                 if !narrow {
                     ui.separator();
                     history_controls(ui, document, out);
@@ -135,31 +131,6 @@ impl View {
         });
         if ui.button("➕").on_hover_text("Acercar (Ctrl +)").clicked() {
             out.push(Command::ZoomStep(true));
-        }
-    }
-}
-
-/// Negrita, cursiva y subrayado: marcados cuando el texto en el cursor los tiene.
-fn format_controls(ui: &mut egui::Ui, document: &OpenDocument, out: &mut Commands) {
-    let size = egui::TextStyle::Button.resolve(ui.style()).size;
-    let letter = |text: &str, face| RichText::new(text).font(FontId::new(size, family(face)));
-    for (label, attribute, help) in [
-        (letter("N", Face::Bold), Attribute::Bold, "Negrita (Ctrl+B)"),
-        (
-            letter("C", Face::Italic),
-            Attribute::Italic,
-            "Cursiva (Ctrl+I)",
-        ),
-        (
-            letter("S", Face::Regular).underline(),
-            Attribute::Underline,
-            "Subrayado (Ctrl+U)",
-        ),
-    ] {
-        let on = document.editor.is_on(attribute);
-        let button = Button::selectable(on, label).min_size(vec2(28.0, 0.0));
-        if ui.add(button).on_hover_text(help).clicked() {
-            out.push(Command::Toggle(attribute));
         }
     }
 }

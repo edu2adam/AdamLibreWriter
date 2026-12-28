@@ -2,7 +2,7 @@
 //! pulgada). La pantalla y el PDF usan este mismo resultado, así que siempre coinciden.
 
 use super::fonts::{Face, Glyph, shape};
-use super::text::{Char, LINE_BREAK, Paragraph, Position, Style, Text};
+use super::text::{Char, LINE_BREAK, Paragraph, Position, Size, Style, Text};
 use std::ops::Range;
 
 /// Hoja A4.
@@ -11,7 +11,8 @@ pub const PAGE_HEIGHT: f32 = 841.89;
 /// Dos centímetros.
 pub const MARGIN: f32 = 56.69;
 pub const TEXT_WIDTH: f32 = PAGE_WIDTH - 2.0 * MARGIN;
-pub const FONT_SIZE: f32 = 12.0;
+/// Alto disponible para el texto.
+const TEXT_HEIGHT: f32 = PAGE_HEIGHT - 2.0 * MARGIN;
 /// Distancia entre tabulaciones: 1,25 cm.
 const TAB: f32 = 35.43;
 /// Tolerancia para los redondeos.
@@ -33,6 +34,11 @@ pub struct Line {
     /// Letras del párrafo que tiene.
     pub range: Range<usize>,
     pub pieces: Vec<Piece>,
+    /// Su letra más grande, de la que depende el alto.
+    size: Size,
+    pub height: f32,
+    /// Del borde de arriba a la línea de base, sobre la que se apoyan todas las letras.
+    pub ascent: f32,
     /// Distancia al margen de cada lugar entre letras, incluidas las dos puntas.
     pub stops: Vec<f32>,
     /// Si es el último del párrafo.
@@ -70,20 +76,34 @@ pub struct Point {
     pub y: f32,
 }
 
-#[derive(Default)]
+/// Dónde quedó un renglón.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Place {
+    page: usize,
+    /// Borde de arriba, desde el de la hoja.
+    y: f32,
+}
+
+#[derive(Default, PartialEq)]
 pub struct Layout {
     /// Renglones de cada párrafo.
     paragraphs: Vec<Vec<Line>>,
     /// Cuántos renglones hay antes de cada párrafo, y al final el total.
     before: Vec<usize>,
+    /// Lugar de cada renglón, contando desde el principio del documento.
+    places: Vec<Place>,
+    /// Primer renglón de cada página, y al final el total.
+    pages: Vec<usize>,
 }
 
-pub fn line_height() -> f32 {
-    Face::Regular.metrics().line_height * FONT_SIZE
+/// Alto de un renglón con letras de ese tamaño.
+pub fn line_height(size: Size) -> f32 {
+    Face::Regular.metrics().line_height * size.points()
 }
 
-fn lines_per_page() -> usize {
-    ((PAGE_HEIGHT - 2.0 * MARGIN) / line_height()) as usize
+/// Del borde de arriba del renglón a la línea de base.
+pub fn ascent(size: Size) -> f32 {
+    Face::Regular.metrics().ascent * size.points()
 }
 
 impl Layout {
@@ -97,34 +117,52 @@ impl Layout {
     pub fn update(&mut self, text: &Text, old: Range<usize>, count: usize) {
         let new = &text.paragraphs()[old.start..old.start + count];
         self.paragraphs.splice(old, new.iter().map(break_lines));
+        self.paginate();
+    }
+
+    /// Reparte los renglones en páginas: cada uno va debajo del anterior mientras entre.
+    fn paginate(&mut self) {
         self.before.clear();
-        let mut total = 0;
+        self.places.clear();
+        self.pages.clear();
         self.before.push(0);
+        self.pages.push(0);
+        let mut y = 0.0;
         for lines in &self.paragraphs {
-            total += lines.len();
-            self.before.push(total);
+            for line in lines {
+                if y > 0.0 && y + line.height > TEXT_HEIGHT + SLACK {
+                    self.pages.push(self.places.len());
+                    y = 0.0;
+                }
+                self.places.push(Place {
+                    page: self.pages.len() - 1,
+                    y: MARGIN + y,
+                });
+                y += line.height;
+            }
+            self.before.push(self.places.len());
         }
+        self.pages.push(self.places.len());
     }
 
     pub fn line_count(&self) -> usize {
-        self.before.last().copied().unwrap_or(0)
+        self.places.len()
     }
 
     pub fn page_count(&self) -> usize {
-        self.line_count().div_ceil(lines_per_page()).max(1)
+        self.pages.len() - 1
     }
 
     /// Los renglones de una página: párrafo, renglón y dónde empieza (hacia abajo).
     pub fn page_lines(&self, page: usize) -> impl Iterator<Item = (usize, &Line, f32)> {
-        let first = page * lines_per_page();
-        let last = (first + lines_per_page()).min(self.line_count());
+        let (first, last) = (self.pages[page], self.pages[page + 1]);
         let mut paragraph = self.paragraph_of(first);
         (first..last).map(move |index| {
             while self.before[paragraph + 1] <= index {
                 paragraph += 1;
             }
             let line = &self.paragraphs[paragraph][index - self.before[paragraph]];
-            (paragraph, line, top(index).1)
+            (paragraph, line, self.places[index].y)
         })
     }
 
@@ -147,26 +185,50 @@ impl Layout {
         (paragraph, line)
     }
 
-    /// Dónde se dibuja el cursor: la punta de arriba.
-    pub fn caret(&self, p: Position) -> Point {
+    /// Dónde se apoya el cursor: un punto sobre la línea de base.
+    pub fn baseline(&self, p: Position) -> Point {
         let index = self.line_of(p);
-        let (page, y) = top(index);
-        let x = MARGIN + self.line(index).1.x(p.offset);
-        Point { page, x, y }
+        let line = self.line(index).1;
+        let Place { page, y } = self.places[index];
+        Point {
+            page,
+            x: MARGIN + line.x(p.offset),
+            y: y + line.ascent,
+        }
+    }
+
+    /// Letra más grande del renglón en el que está.
+    pub fn line_size(&self, p: Position) -> Size {
+        self.line(self.line_of(p)).1.size
     }
 
     /// El lugar del texto más cercano a un punto.
     pub fn hit(&self, point: Point) -> Position {
-        let count = lines_per_page();
-        let row = ((point.y - MARGIN) / line_height()).max(0.0) as usize;
-        let index = point.page * count + row.min(count - 1);
-        self.at_line(index, point.x)
+        let page = point.page.min(self.page_count() - 1);
+        let (first, last) = (self.pages[page], self.pages[page + 1]);
+        // El último renglón de la página que empieza más arriba que el punto.
+        let above = self.places[first..last].partition_point(|p| p.y <= point.y);
+        self.at_line(first + above.max(1) - 1, point.x)
     }
 
     /// El lugar más cercano a `x` en un renglón (o en el último, si no hay tantos).
     pub fn at_line(&self, index: usize, x: f32) -> Position {
         let (paragraph, line) = self.line(index.min(self.line_count() - 1));
         Position::new(paragraph, line.nearest(x - MARGIN))
+    }
+
+    /// Renglón que está a esa distancia hacia abajo, o hacia arriba si es negativa. Siempre
+    /// avanza por lo menos uno, si lo hay.
+    pub fn line_at_distance(&self, from: usize, distance: f32) -> usize {
+        let height = |p: &Place| p.page as f32 * PAGE_HEIGHT + p.y;
+        let target = height(&self.places[from]) + distance;
+        let found = self.places.partition_point(|p| height(p) <= target);
+        let found = found.max(1) - 1;
+        if distance > 0.0 {
+            found.max(from + 1).min(self.line_count() - 1)
+        } else {
+            found.min(from.saturating_sub(1))
+        }
     }
 
     /// Principio y fin del renglón en el que está.
@@ -177,25 +239,6 @@ impl Layout {
             Position::new(paragraph, line.last_offset()),
         )
     }
-
-    /// Principio de una página, o de la última si no hay tantas.
-    pub fn page_start(&self, page: usize) -> Position {
-        let page = page.min(self.page_count() - 1);
-        let (paragraph, line) = self.line(page * lines_per_page());
-        Position::new(paragraph, line.range.start)
-    }
-
-    /// Renglones que entran en una pantalla de esa altura.
-    pub fn lines_in(height: f32) -> usize {
-        ((height / line_height()) as usize).max(1)
-    }
-}
-
-/// Página de un renglón y a qué altura empieza.
-fn top(line: usize) -> (usize, f32) {
-    let count = lines_per_page();
-    let y = MARGIN + (line % count) as f32 * line_height();
-    (line / count, y)
 }
 
 /// Un espacio común, que al final de un renglón puede quedar fuera del margen.
@@ -253,7 +296,7 @@ fn piece(chars: &[Char], widths: &mut Vec<f32>) -> Piece {
         let cluster = glyphs[i].cluster;
         let mut advance = 0.0;
         while i < glyphs.len() && glyphs[i].cluster == cluster {
-            advance += glyphs[i].advance * FONT_SIZE;
+            advance += glyphs[i].advance * style.size.points();
             i += 1;
         }
         let end = glyphs.get(i).map_or(text.len(), |g| g.cluster);
@@ -277,7 +320,8 @@ fn tab(x: f32) -> f32 {
     ((x + SLACK) / TAB).floor() * TAB + TAB - x
 }
 
-fn break_lines(chars: &Paragraph) -> Vec<Line> {
+fn break_lines(paragraph: &Paragraph) -> Vec<Line> {
+    let chars = &paragraph.chars[..];
     let mut widths = Vec::with_capacity(chars.len());
     let pieces: Vec<(Range<usize>, Piece)> = split(chars, 0)
         .map(|r| (r.clone(), piece(&chars[r], &mut widths)))
@@ -325,11 +369,19 @@ fn break_lines(chars: &Paragraph) -> Vec<Line> {
     let mut pieces = pieces.into_iter().peekable();
     let mut lines = Vec::with_capacity(count);
     for (n, range) in ranges.into_iter().enumerate() {
+        // Un renglón vacío tiene la altura de lo que lo precede: el salto de renglón o, en
+        // un párrafo sin letras, su marca.
+        let previous = range.start.checked_sub(1).map(|i| chars[i].style.size);
+        let sizes = chars[range.clone()].iter().map(|c| c.style.size);
+        let size = sizes.max().or(previous).unwrap_or(paragraph.mark.size);
         let mut line = Line {
             stops: Vec::with_capacity(range.len() + 1),
             pieces: Vec::new(),
             last: n + 1 == count,
             range: range.clone(),
+            size,
+            height: line_height(size),
+            ascent: ascent(size),
         };
         let mut x = 0.0;
         line.stops.push(x);
@@ -392,14 +444,17 @@ mod tests {
                 next = line.range.end;
                 assert_eq!(line.stops.len(), line.range.len() + 1);
                 let written: String = line.pieces.iter().map(|p| p.text.as_str()).collect();
-                let expected: String = paragraph[line.range.clone()].iter().map(|c| c.ch).collect();
+                let expected: String = paragraph.chars[line.range.clone()]
+                    .iter()
+                    .map(|c| c.ch)
+                    .collect();
                 assert_eq!(written, expected);
                 assert!(line.stops.is_sorted());
                 // Los espacios del final pueden pasarse del margen; el resto, no.
                 let visible = written.trim_end().chars().count();
                 assert!(line.stops[visible] <= TEXT_WIDTH + 0.1, "{written:?}");
             }
-            assert_eq!(next, paragraph.len());
+            assert_eq!(next, paragraph.chars.len());
         }
     }
 
@@ -410,8 +465,8 @@ mod tests {
         check(&text, &layout);
         assert!(layout.line_count() > 5);
         for line in &layout.paragraphs[0][1..] {
-            let first = text.paragraphs()[0][line.range.start].ch;
-            let previous = text.paragraphs()[0][line.range.start - 1].ch;
+            let first = text.paragraphs()[0].chars[line.range.start].ch;
+            let previous = text.paragraphs()[0].chars[line.range.start - 1].ch;
             assert!(first != ' ' && previous == ' ');
         }
     }
@@ -440,11 +495,9 @@ mod tests {
         let (text, layout) = layout(&sample);
         assert!(layout.page_count() > 1);
         for (paragraph, chars) in text.paragraphs().iter().enumerate() {
-            for offset in 0..=chars.len() {
+            for offset in 0..=chars.chars.len() {
                 let p = Position::new(paragraph, offset);
-                let mut point = layout.caret(p);
-                point.y += line_height() / 2.0;
-                assert_eq!(layout.hit(point), p);
+                assert_eq!(layout.hit(layout.baseline(p)), p);
             }
         }
     }
@@ -456,19 +509,68 @@ mod tests {
         text.replace(Position::new(1, 1)..Position::new(2, 2), &new);
         layout.update(&text, 1..3, 3);
         let fresh = Layout::new(&text);
-        assert_eq!(layout.paragraphs, fresh.paragraphs);
-        assert_eq!(layout.before, fresh.before);
+        assert!(layout == fresh);
     }
 
     #[test]
     fn paginas() {
-        let per_page = lines_per_page();
+        // Los mismos que entran en LibreOffice con 12 puntos.
+        let per_page = 52;
         let (_, one) = layout(&"\n".repeat(per_page - 1));
         assert_eq!(one.page_count(), 1);
         let (_, two) = layout(&"\n".repeat(per_page));
         assert_eq!(two.page_count(), 2);
         assert_eq!(two.page_lines(0).count(), per_page);
         assert_eq!(two.page_lines(1).count(), 1);
-        assert_eq!(two.page_start(1), Position::new(per_page, 0));
+    }
+
+    #[test]
+    fn el_renglon_se_agranda_con_su_letra_mas_grande() {
+        let mut text = Text::plain("chico GRANDE chico\notro", Style::default());
+        let big = Style {
+            size: Size::from_points(48.0),
+            ..Style::default()
+        };
+        let range = Position::new(0, 6)..Position::new(0, 12);
+        let new = text.slice(range.clone()).restyled(|_| big);
+        text.replace(range, &new);
+        text.set_mark(1, big);
+        let layout = Layout::new(&text);
+        let lines: Vec<_> = layout.page_lines(0).collect();
+        assert_eq!(lines[0].1.height, line_height(big.size));
+        assert_eq!(
+            lines[1].1.height,
+            line_height(Size::default()),
+            "tiene letras"
+        );
+        assert_eq!(lines[1].2, MARGIN + line_height(big.size));
+        // Un párrafo vacío mide lo que diga su marca.
+        let mut empty = Text::default();
+        empty.set_mark(0, big);
+        let layout = Layout::new(&empty);
+        assert_eq!(
+            layout.page_lines(0).next().unwrap().1.height,
+            line_height(big.size)
+        );
+    }
+
+    #[test]
+    fn letras_enormes() {
+        let huge = Style {
+            size: Size::MAX,
+            ..Style::default()
+        };
+        let text = Text::plain("W😀W\nW\n", huge);
+        let layout = Layout::new(&text);
+        check(&text, &layout);
+        // No entran dos en una hoja, pero todas quedan en alguna.
+        assert_eq!(layout.page_count(), layout.line_count());
+        let (_, normal) = super::tests::layout(&"a\n".repeat(300));
+        for (from, distance) in [(0, 1.0), (0, 500.0), (200, -500.0), (200, -1.0), (0, 1e6)] {
+            let to = normal.line_at_distance(from, distance);
+            assert!((to > from) == (distance > 0.0) && to < normal.line_count());
+        }
+        assert_eq!(normal.line_at_distance(0, -10.0), 0);
+        assert_eq!(normal.line_at_distance(300, 10.0), 300);
     }
 }

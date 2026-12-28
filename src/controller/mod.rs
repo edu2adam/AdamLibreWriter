@@ -13,9 +13,9 @@ mod keyboard;
 
 use crate::model::document::{MAX_ZOOM, MIN_ZOOM, OpenDocument};
 use crate::model::editor::{Editor, Motion};
-use crate::model::layout::Layout;
+use crate::model::layout::line_height;
 use crate::model::preferences::Preferences;
-use crate::model::text::Text;
+use crate::model::text::{Size, Text};
 use crate::model::{Leave, Model};
 use crate::platform;
 use crate::view::{Follow, View};
@@ -275,13 +275,16 @@ fn edit(
             }
         }
         Command::Toggle(attribute) => editor.toggle(attribute),
+        Command::SetSize(size) => editor.set_size(size),
+        Command::StepSize(bigger) => editor.step_size(bigger),
         Command::Undo => editor.undo(),
         Command::Redo => editor.redo(),
         Command::Move(motion, select) => editor.move_cursor(motion, select),
         Command::MoveScreen(down, select) => {
             // Un renglón de cada pantalla queda a la vista, para no perderse.
-            let lines = Layout::lines_in(screen).saturating_sub(1).max(1) as isize;
-            editor.move_cursor(Motion::Lines(if down { lines } else { -lines }), select);
+            let distance = (screen - line_height(Size::default())).max(1.0);
+            let distance = if down { distance } else { -distance };
+            editor.move_cursor(Motion::Distance(distance), select);
         }
         Command::Place(position, select) => editor.place(position, select),
         Command::SelectWord(position) => editor.select_word(position),
