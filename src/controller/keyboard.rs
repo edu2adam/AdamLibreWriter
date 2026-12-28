@@ -2,6 +2,10 @@
 
 use super::{App, Command, Commands};
 use crate::model::editor::Motion;
+use crate::model::format::{Align, Reformat};
+use crate::model::list::Marker;
+use crate::model::page::Part;
+use crate::model::role::Role;
 use crate::model::text::Attribute;
 use eframe::egui::{self, Event, ImeEvent, Key, Modifiers};
 
@@ -14,17 +18,21 @@ impl App {
             return out;
         }
         let events = ctx.input(|i| i.events.clone());
-        // Mientras se escribe un tamaño de letra en la barra, el texto va ahí.
-        let writing = !self.model.tabs.is_empty() && !self.view.is_typing_size();
+        // Mientras se escribe en la barra, el texto va ahí.
+        let writing = !self.model.tabs.is_empty() && !self.view.is_typing();
         for event in events {
             let command = match event {
                 Event::Key {
                     key,
+                    physical_key,
                     pressed: true,
                     modifiers,
                     ..
-                } => general(key, modifiers, self.model.tabs.active())
-                    .or_else(|| editing(key, modifiers).filter(|_| writing)),
+                } => {
+                    let key = digit(key, physical_key, modifiers);
+                    general(key, modifiers, self.model.tabs.active())
+                        .or_else(|| editing(key, modifiers).filter(|_| writing))
+                }
                 _ if !writing => None,
                 Event::Text(text) => Some(Command::Insert(text)),
                 Event::Paste(text) => Some(Command::Paste(text)),
@@ -42,6 +50,20 @@ impl App {
                 }) => Some(Command::EraseAround(before_chars, after_chars)),
                 _ => None,
             };
+            // Esc vuelve del encabezado o el pie o, si no, cierra lo que esté abierto.
+            let command = command.and_then(|c| {
+                let part = self.model.tabs.current().map(|d| d.editor.part());
+                match c {
+                    Command::Enter(..) if part == Some(Part::Body) => {
+                        if self.model.search.open {
+                            Some(Command::CloseSearch)
+                        } else {
+                            self.model.reviewing.then_some(Command::CloseReview)
+                        }
+                    }
+                    c => Some(c),
+                }
+            });
             if let Some(command) = command {
                 out.push(command);
             }
@@ -56,10 +78,33 @@ fn is_command(m: Modifiers) -> bool {
     m.command && !m.alt
 }
 
+/// Con Mayús, las teclas de los números llegan con el signo que tienen arriba, que cambia con
+/// cada teclado: para los atajos cuenta el número.
+fn digit(key: Key, physical: Option<Key>, m: Modifiers) -> Key {
+    const DIGITS: [Key; 9] = [
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+        Key::Num8,
+        Key::Num9,
+    ];
+    let shifted = is_command(m) && m.shift;
+    physical
+        .filter(|p| shifted && DIGITS.contains(p))
+        .unwrap_or(key)
+}
+
 /// Atajos que sirven aunque no haya un documento.
 fn general(key: Key, m: Modifiers, tab: usize) -> Option<Command> {
-    if key == Key::F11 {
-        return Some(Command::ToggleFullscreen);
+    match key {
+        Key::F11 => return Some(Command::ToggleFullscreen),
+        Key::F3 => return Some(Command::FindNext(!m.shift)),
+        Key::F7 => return Some(Command::NextMistake),
+        _ => {}
     }
     // En Mac, cambiar de pestaña es con Ctrl.
     if key == Key::Tab && m.ctrl && !m.alt {
@@ -69,16 +114,19 @@ fn general(key: Key, m: Modifiers, tab: usize) -> Option<Command> {
         return None;
     }
     Some(match key {
-        Key::N => Command::New,
+        Key::N if !m.shift => Command::New,
         Key::O => Command::PickFile,
         Key::S if m.shift => Command::SaveAs,
         Key::S => Command::Save,
+        Key::P if !m.shift => Command::OpenPrint,
         Key::E if m.shift => Command::ExportPdf,
         Key::W => Command::CloseTab(tab),
+        Key::F => Command::OpenSearch(false),
+        Key::H => Command::OpenSearch(true),
         Key::Plus | Key::Equals => Command::ZoomStep(true),
         Key::Minus => Command::ZoomStep(false),
         Key::Num0 => Command::SetZoom(1.0),
-        Key::Num1 => Command::ZoomToWidth,
+        Key::Num1 if !m.shift => Command::ZoomToWidth,
         _ => return None,
     })
 }
@@ -89,7 +137,24 @@ fn editing(key: Key, m: Modifiers) -> Option<Command> {
     // Por palabras: con Ctrl o, en Mac, con Opción.
     let word = if mac { m.alt } else { command };
     if command {
+        let align = |align| Some(Command::Reformat(Reformat::Align(align), false));
         let shortcut = match key {
+            Key::P if m.shift => Some(Command::Toggle(Attribute::Super)),
+            Key::B if m.shift => Some(Command::Toggle(Attribute::Sub)),
+            Key::T if m.shift => Some(Command::Toggle(Attribute::Strike)),
+            Key::N if m.shift => Some(Command::SetRole(Role::Text)),
+            Key::Num1 if m.shift => Some(Command::SetRole(Role::Heading(1))),
+            Key::Num2 if m.shift => Some(Command::SetRole(Role::Heading(2))),
+            Key::Num3 if m.shift => Some(Command::SetRole(Role::Heading(3))),
+            Key::Num4 if m.shift => Some(Command::SetRole(Role::Heading(4))),
+            Key::L if m.shift => Some(Command::ToggleList(Marker::BULLETS[0])),
+            Key::U if m.shift => Some(Command::ToggleList(Marker::NUMBERS[0])),
+            Key::M if m.shift => Some(Command::ClearFormat),
+            Key::Enter => Some(Command::PageBreak),
+            Key::L => align(Align::Left),
+            Key::E => align(Align::Center),
+            Key::R => align(Align::Right),
+            Key::J => align(Align::Justify),
             Key::B => Some(Command::Toggle(Attribute::Bold)),
             Key::I => Some(Command::Toggle(Attribute::Italic)),
             Key::U => Some(Command::Toggle(Attribute::Underline)),
@@ -136,10 +201,11 @@ fn editing(key: Key, m: Modifiers) -> Option<Command> {
         Key::Delete if m.shift => None,
         Key::Delete if word => Some(Command::Erase(Motion::WordRight)),
         Key::Delete => Some(Command::Erase(Motion::Right)),
-        Key::Enter if command => None,
         Key::Enter if m.shift => Some(Command::LineBreak),
         Key::Enter => Some(Command::NewParagraph),
-        Key::Tab if !m.shift && !command => Some(Command::Insert("\t".into())),
+        Key::Tab if !command => Some(Command::Tab(!m.shift)),
+        // Del encabezado o del pie, vuelve al texto.
+        Key::Escape => Some(Command::Enter(Part::Body, 0)),
         _ => None,
     }
 }
@@ -151,7 +217,16 @@ mod tests {
     #[test]
     fn altgr_no_es_un_atajo() {
         let altgr = Modifiers::CTRL | Modifiers::COMMAND | Modifiers::ALT;
-        for key in [Key::Q, Key::E, Key::Num2, Key::N, Key::S, Key::B, Key::Z] {
+        for key in [
+            Key::Q,
+            Key::E,
+            Key::Num2,
+            Key::N,
+            Key::S,
+            Key::B,
+            Key::Z,
+            Key::R,
+        ] {
             assert_eq!(general(key, altgr, 0).or(editing(key, altgr)), None);
         }
     }
@@ -167,6 +242,15 @@ mod tests {
             editing(Key::B, ctrl),
             Some(Command::Toggle(Attribute::Bold))
         );
+        assert_eq!(
+            editing(Key::B, shift),
+            Some(Command::Toggle(Attribute::Sub))
+        );
+        assert_eq!(
+            general(Key::E, ctrl, 0).or(editing(Key::E, ctrl)),
+            Some(Command::Reformat(Reformat::Align(Align::Center), false))
+        );
+        assert_eq!(general(Key::E, shift, 0), Some(Command::ExportPdf));
         assert_eq!(
             editing(Key::ArrowDown, Modifiers::SHIFT),
             Some(Command::Move(Motion::Lines(1), true))

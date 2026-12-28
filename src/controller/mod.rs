@@ -7,15 +7,23 @@
 //! 3. la vista dibuja el modelo, sin cambiarlo, y junta las órdenes de los botones;
 //! 4. esas órdenes se ejecutan ([`App::execute`]) y se ven en el cuadro siguiente.
 
+mod autosave;
 mod command;
 mod files;
 mod keyboard;
+mod print;
+mod review;
 
 use crate::model::document::{MAX_ZOOM, MIN_ZOOM, OpenDocument};
 use crate::model::editor::{Editor, Motion};
+use crate::model::file::Format;
 use crate::model::fonts;
 use crate::model::layout::Extent;
+use crate::model::page::{Page, Part};
+use crate::model::picture::Picture;
 use crate::model::preferences::Preferences;
+use crate::model::recovery::Recovery;
+use crate::model::spelling;
 use crate::model::text::{Style, Text};
 use crate::model::{Leave, Model};
 use crate::platform;
@@ -38,14 +46,25 @@ pub struct App {
     untitled: usize,
     /// El usuario ya decidió qué hacer con los cambios: se puede cerrar.
     allow_close: bool,
+    recovery: Recovery,
+    timing: autosave::Timing,
+    jobs: print::Jobs,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, initial: Vec<PathBuf>) -> Self {
         let ctx = cc.egui_ctx.clone();
         fonts::prepare(move || ctx.request_repaint());
+        if let Some(folder) = platform::data_folder() {
+            spelling::set_folder(folder.join("diccionarios"));
+        }
         let preferences = Preferences::load(|key| cc.storage.and_then(|s| s.get_string(key)));
-        Self::start(&cc.egui_ctx, preferences, initial)
+        let folder = platform::data_folder().map(|f| f.join("recuperacion"));
+        let (recovery, found) = folder.map(Recovery::start).unwrap_or_default();
+        let mut app = Self::start(&cc.egui_ctx, preferences, initial);
+        app.recovery = recovery;
+        app.model.found = found;
+        app
     }
 
     fn start(ctx: &egui::Context, preferences: Preferences, initial: Vec<PathBuf>) -> Self {
@@ -59,6 +78,9 @@ impl App {
             copied: None,
             untitled: 0,
             allow_close: false,
+            recovery: Recovery::default(),
+            timing: autosave::Timing::default(),
+            jobs: print::Jobs::default(),
         };
         app.new_document(ctx);
         for path in initial {
@@ -72,8 +94,29 @@ impl App {
             let files = i.raw.dropped_files.iter();
             files.map(|f| f.path().to_owned()).collect()
         });
-        for path in dropped {
-            self.open_path(ctx, &path);
+        self.drop_files(ctx, dropped);
+        // Una imagen copiada en otro programa, o una captura de pantalla.
+        let pasted = ctx.input(|i| {
+            let mut events = i.events.iter();
+            events.find_map(|e| match e {
+                egui::Event::PasteImage(image) => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(image) = pasted
+            && self.model.tabs.current().is_some()
+            && !self.model.is_asking()
+            && !self.view.is_typing()
+        {
+            let [width, height] = image.resolution().map(|s| s as u32);
+            let rgba = image
+                .pixels()
+                .iter()
+                .flat_map(egui::Color32::to_srgba_unmultiplied);
+            match Picture::from_pixels(width, height, rgba.collect()) {
+                Ok(picture) => self.execute(ctx, Command::InsertPicture(picture)),
+                Err(e) => self.model.error = Some(("No se pudo pegar la imagen", e)),
+            }
         }
         if ctx.input(|i| i.viewport().close_requested())
             && self.model.tabs.iter().any(OpenDocument::is_modified)
@@ -82,6 +125,7 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.close_app(ctx);
         }
+        self.follow_jobs(ctx);
         let now = ctx.input(|i| i.time);
         if self.model.notice.as_ref().is_some_and(|(_, t)| now >= *t) {
             self.model.notice = None;
@@ -120,14 +164,30 @@ impl App {
             }
             Command::CloseTab(index) => self.close_tab(ctx, index),
             Command::Save => {
-                self.save(ctx, false);
+                self.save(ctx, None);
             }
             Command::SaveAs => {
-                self.save(ctx, true);
+                self.save(ctx, Some(&[Format::Odt, Format::Docx]));
             }
+            Command::SaveAsWord => {
+                self.save(ctx, Some(&[Format::Docx]));
+            }
+            Command::SetAutosave(on) => self.model.preferences.autosave = on,
+            Command::Recover => self.recover(ctx),
+            Command::DiscardFound => self.discard_found(),
+            Command::LeaveFound => self.model.found.clear(),
             Command::ExportPdf => self.export_pdf(ctx),
+            Command::OpenPrint => self.open_print(ctx),
+            Command::SetOrder(order) => {
+                if let Some(printing) = &mut self.model.printing {
+                    printing.order = order;
+                }
+            }
+            Command::PrinterSetup => self.printer_setup(),
+            Command::Print => self.print(ctx),
+            Command::ClosePrint => self.model.printing = None,
             Command::LeaveSaving => {
-                if self.save(ctx, false) {
+                if self.save(ctx, None) {
                     self.leave(ctx);
                 }
             }
@@ -167,7 +227,60 @@ impl App {
             }
             Command::ShowAbout(show) => self.model.show_about = show,
             Command::DismissError => self.model.error = None,
+            Command::PageNumber(total) => {
+                let Some(document) = self.model.tabs.current_mut() else {
+                    return;
+                };
+                let in_body = document.editor.part() == Part::Body;
+                let added = document.editor.insert_page_number(total);
+                if in_body {
+                    let text = if added {
+                        "El número de página quedó en el pie"
+                    } else {
+                        "El pie ya tiene número de página"
+                    };
+                    self.notify(ctx, text);
+                } else {
+                    self.view.follow(Follow::Caret);
+                }
+            }
+            Command::PickPicture => {
+                if let Some(path) = platform::pick_picture() {
+                    self.insert_picture_file(ctx, &path);
+                }
+            }
+            Command::AddLanguage => self.add_language(ctx),
+            Command::OpenSearch(replacing) => self.open_search(replacing),
+            Command::CloseSearch => self.model.search.open = false,
+            Command::SetQuery(query) => self.set_query(query),
+            Command::SetReplacement(text) => self.model.search.replacement = text,
+            Command::FindNext(forward) => self.find_next(ctx, forward),
+            Command::Replace => self.replace(ctx),
+            Command::ReplaceAll => self.replace_all(ctx),
+            Command::SetSpelling(on) => self.model.preferences.spelling.on = on,
+            Command::NextMistake => self.next_mistake(ctx),
+            Command::CloseReview => self.model.reviewing = false,
+            Command::AcceptWord(word, always) => self.accept_word(ctx, &word, always),
+            Command::SetLanguage(language) => {
+                // El próximo documento nuevo va a tener el mismo.
+                self.model.preferences.spelling.language = language;
+                if let Some(document) = self.model.tabs.current_mut() {
+                    let page = Page {
+                        language,
+                        ..*document.editor.page()
+                    };
+                    document.editor.set_page(page, false);
+                }
+            }
             command => {
+                // Los botones de color vuelven a aplicar el último que se eligió.
+                match command {
+                    Command::SetColor(Some(color), _) => self.model.preferences.ink = color,
+                    Command::SetHighlight(Some(color), _) => {
+                        self.model.preferences.highlight = color;
+                    }
+                    _ => {}
+                }
                 if let Some(document) = self.model.tabs.current_mut() {
                     let screen = self.view.height() / self.model.preferences.zoom;
                     edit(ctx, &mut document.editor, &mut self.copied, screen, command);
@@ -230,6 +343,7 @@ impl App {
     }
 
     fn draw(&mut self, ui: &mut egui::Ui, out: &mut Commands) {
+        self.refresh_search();
         self.view.bars(ui, &self.model, out);
         self.view.center(ui, &self.model, out);
         self.view.dialogs(ui.ctx(), &self.model, out);
@@ -281,6 +395,39 @@ fn edit(
         Command::SetSize(size) => editor.set_size(size),
         Command::SetFamily(family) => editor.set_family(family),
         Command::StepSize(bigger) => editor.step_size(bigger),
+        Command::SetColor(color, adjusting) => editor.set_color(color, adjusting),
+        Command::SetHighlight(color, adjusting) => editor.set_highlight(color, adjusting),
+        Command::Reformat(change, adjusting) => editor.reformat(change, adjusting),
+        Command::ToggleList(marker) => editor.toggle_list(marker),
+        Command::SetRole(role) => editor.set_role(role),
+        Command::ClearFormat => editor.clear_format(),
+        Command::Tab(forward) => editor.tab(forward),
+        Command::PageBreak => editor.page_break(),
+        Command::InsertPicture(picture) => editor.insert_picture(picture),
+        Command::ResizePicture(width, height, adjusting) => {
+            editor.resize_picture(width, height, adjusting);
+        }
+        Command::InsertTable(rows, columns) => editor.insert_table(rows, columns),
+        Command::Table(change) => editor.change_table(change),
+        Command::MoveEdge(paragraph, column, to) => editor.move_edge(paragraph, column, to),
+        Command::Correct(range, word) => {
+            editor.select(range);
+            editor.insert(&word);
+        }
+        Command::SetPage(page, adjusting) => editor.set_page(page, adjusting),
+        Command::Enter(part, page) => editor.enter(part, page),
+        Command::SetBand(part, on) => {
+            let place = editor.caret().0.page;
+            let mut page = *editor.page();
+            if let Some(band) = page.band_mut(part) {
+                band.on = on;
+            }
+            editor.set_page(page, false);
+            if on {
+                editor.enter(part, place);
+            }
+        }
+        Command::Seal => editor.seal(),
         Command::Undo => editor.undo(),
         Command::Redo => editor.redo(),
         Command::Move(motion, select) => editor.move_cursor(motion, select),
@@ -312,6 +459,15 @@ impl eframe::App for App {
         if !commands.is_empty() {
             self.execute_all(&ctx, commands);
             ctx.request_repaint();
+        }
+        self.autosave(&ctx);
+    }
+
+    /// El programa se cierra bien. Si quedó algo sin guardar y sin decidir, su copia sigue.
+    fn on_exit(&mut self) {
+        let pending = |d: &OpenDocument| d.is_modified() && !d.abandoned;
+        if !self.model.tabs.iter().any(pending) {
+            self.recovery.finish();
         }
     }
 

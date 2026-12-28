@@ -1,5 +1,7 @@
-//! Barra principal: archivo, deshacer, página, zoom y menú. El formato va en `format_bar`.
+//! Barra principal: archivo, deshacer y menús. El formato va en `format_bar`, y la página y el
+//! zoom en `status_bar`.
 
+use super::review_bar::review_menu;
 use super::{View, file_name, theme};
 use crate::controller::{Command, Commands};
 use crate::model::Model;
@@ -16,7 +18,7 @@ impl View {
         out: &mut Commands,
     ) {
         // Con poco lugar, los botones muestran solo el icono.
-        let wide = ui.available_width() > 960.0;
+        let wide = ui.available_width() > 980.0;
         let label = |icon: &str, text: &str| {
             if wide {
                 format!("{icon} {text}")
@@ -53,6 +55,9 @@ impl View {
                 {
                     out.push(Command::Save);
                 }
+                ui.menu_button("⏷", |ui| save_menu(ui, model, out))
+                    .response
+                    .on_hover_text("Guardar como…");
                 if ui
                     .button(if wide { "Guardar PDF" } else { "PDF" })
                     .on_hover_text("Guardar una copia como PDF (Ctrl+Mayús+E)")
@@ -60,17 +65,22 @@ impl View {
                 {
                     out.push(Command::ExportPdf);
                 }
+                if ui
+                    .button(label("🖶", "Imprimir"))
+                    .on_hover_text("Imprimir (Ctrl+P)")
+                    .clicked()
+                {
+                    out.push(Command::OpenPrint);
+                }
                 if !narrow {
+                    self.sheet_menus(ui, document, false, out);
+                    ui.menu_button("Revisar ⏷", |ui| review_menu(ui, model, document, out));
                     ui.separator();
                     history_controls(ui, document, out);
-                    ui.separator();
-                    self.page_controls(ui, document, out);
-                    ui.separator();
-                    self.zoom_controls(ui, model, out);
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                main_menu(ui, model, out);
+                self.main_menu(ui, model, narrow, out);
                 if let Some(document) = model.tabs.current()
                     && !narrow
                 {
@@ -85,53 +95,6 @@ impl View {
                 }
             });
         });
-    }
-
-    pub(super) fn page_controls(
-        &self,
-        ui: &mut egui::Ui,
-        document: &OpenDocument,
-        out: &mut Commands,
-    ) {
-        let count = document.editor.layout().page_count();
-        let current = self.page().min(count - 1);
-        if ui
-            .add_enabled(current > 0, Button::new("⏴"))
-            .on_hover_text("Página anterior")
-            .clicked()
-        {
-            out.push(Command::ShowPage(current - 1));
-        }
-        ui.label(format!("{} / {count}", current + 1));
-        if ui
-            .add_enabled(current + 1 < count, Button::new("⏵"))
-            .on_hover_text("Página siguiente")
-            .clicked()
-        {
-            out.push(Command::ShowPage(current + 1));
-        }
-    }
-
-    pub(super) fn zoom_controls(&self, ui: &mut egui::Ui, model: &Model, out: &mut Commands) {
-        if ui.button("➖").on_hover_text("Alejar (Ctrl −)").clicked() {
-            out.push(Command::ZoomStep(false));
-        }
-        ui.menu_button(format!("{:.0} %", model.preferences.zoom * 100.0), |ui| {
-            if ui.button("Ajustar al ancho").clicked() {
-                out.push(Command::ZoomToWidth);
-                ui.close();
-            }
-            ui.separator();
-            for percent in [50, 75, 100, 125, 150, 200, 300, 400] {
-                if ui.button(format!("{percent} %")).clicked() {
-                    out.push(Command::SetZoom(percent as f32 / 100.0));
-                    ui.close();
-                }
-            }
-        });
-        if ui.button("➕").on_hover_text("Acercar (Ctrl +)").clicked() {
-            out.push(Command::ZoomStep(true));
-        }
     }
 }
 
@@ -151,6 +114,27 @@ fn history_controls(ui: &mut egui::Ui, document: &OpenDocument, out: &mut Comman
     }
 }
 
+fn save_menu(ui: &mut egui::Ui, model: &Model, out: &mut Commands) {
+    for (label, keys, command) in [
+        ("Guardar como…", "Ctrl+Mayús+S", Command::SaveAs),
+        ("Guardar como Word (.docx)…", "", Command::SaveAsWord),
+        ("Guardar como PDF…", "Ctrl+Mayús+E", Command::ExportPdf),
+    ] {
+        if ui.add(Button::new(label).shortcut_text(keys)).clicked() {
+            out.push(command);
+            ui.close();
+        }
+    }
+    ui.separator();
+    let mut on = model.preferences.autosave;
+    let check = ui.checkbox(&mut on, "Guardado automático");
+    let help = "Guarda solos los documentos que ya tienen un archivo. Con o sin esto, siempre hay \
+                una copia para recuperar si el programa se cierra de golpe";
+    if check.on_hover_text(help).changed() {
+        out.push(Command::SetAutosave(on));
+    }
+}
+
 fn recent_menu(ui: &mut egui::Ui, model: &Model, out: &mut Commands) {
     ui.set_max_width(320.0);
     for location in &model.preferences.recent {
@@ -167,31 +151,35 @@ fn recent_menu(ui: &mut egui::Ui, model: &Model, out: &mut Commands) {
     }
 }
 
-fn main_menu(ui: &mut egui::Ui, model: &Model, out: &mut Commands) {
-    ui.menu_button("⚙", |ui| {
-        if let Some(document) = model.tabs.current() {
-            let editor = &document.editor;
-            for (enabled, label, command) in [
-                (true, "Guardar como…", Command::SaveAs),
-                (true, "Guardar como PDF…", Command::ExportPdf),
-                (editor.can_undo(), "↩ Deshacer", Command::Undo),
-                (editor.can_redo(), "↪ Rehacer", Command::Redo),
-                (true, "Seleccionar todo", Command::SelectAll),
-            ] {
-                if ui.add_enabled(enabled, Button::new(label)).clicked() {
-                    out.push(command);
-                    ui.close();
+impl View {
+    fn main_menu(&mut self, ui: &mut egui::Ui, model: &Model, narrow: bool, out: &mut Commands) {
+        ui.menu_button("⚙", |ui| {
+            if let Some(document) = model.tabs.current() {
+                let editor = &document.editor;
+                for (enabled, label, command) in [
+                    (editor.can_undo(), "↩ Deshacer", Command::Undo),
+                    (editor.can_redo(), "↪ Rehacer", Command::Redo),
+                    (true, "Seleccionar todo", Command::SelectAll),
+                ] {
+                    if ui.add_enabled(enabled, Button::new(label)).clicked() {
+                        out.push(command);
+                        ui.close();
+                    }
                 }
+                if narrow {
+                    self.sheet_menus(ui, document, true, out);
+                    ui.menu_button("Revisar", |ui| review_menu(ui, model, document, out));
+                }
+                ui.separator();
             }
+            ui.menu_button("Tema", |ui| theme_menu(ui, model.preferences.theme, out));
             ui.separator();
-        }
-        ui.menu_button("Tema", |ui| theme_menu(ui, model.preferences.theme, out));
-        ui.separator();
-        if ui.button("Información").clicked() {
-            out.push(Command::ShowAbout(true));
-            ui.close();
-        }
-    });
+            if ui.button("Información").clicked() {
+                out.push(Command::ShowAbout(true));
+                ui.close();
+            }
+        });
+    }
 }
 
 /// Lista de temas. El menú queda abierto al elegir uno, para poder ir probando.

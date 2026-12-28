@@ -12,28 +12,28 @@
 ### Formato
 - [x] 1. Tamaño de letra (versión 0.2.0)
 - [x] 2. Tipo de letra, con las tipografías instaladas en el sistema (versión 0.2.1)
-- [ ] 3. Color de letra y resaltado
-- [ ] 4. Tachado, superíndice y subíndice
-- [ ] 5. Alineación: izquierda, centro, derecha y justificado
-- [ ] 6. Interlineado y espacio entre párrafos
-- [ ] 7. Sangrías
-- [ ] 8. Listas con viñetas y numeradas, con niveles
-- [ ] 9. Estilos: título, subtítulos y texto normal
-- [ ] 10. Borrar el formato
+- [x] 3. Color de letra y resaltado (versión 0.2.2)
+- [x] 4. Tachado, superíndice y subíndice (versión 0.2.2)
+- [x] 5. Alineación: izquierda, centro, derecha y justificado (versión 0.2.2)
+- [x] 6. Interlineado y espacio entre párrafos (versión 0.2.2)
+- [x] 7. Sangrías (versión 0.2.2)
+- [x] 8. Listas con viñetas y numeradas, con niveles (versión 0.2.5)
+- [x] 9. Estilos: título, subtítulos y texto normal (versión 0.2.5)
+- [x] 10. Borrar el formato (versión 0.2.5)
 
 ### Página
-- [ ] 11. Tamaño de hoja, orientación y márgenes
-- [ ] 12. Salto de página
-- [ ] 13. Encabezado, pie y número de página
+- [x] 11. Tamaño de hoja, orientación y márgenes (versión 0.2.5)
+- [x] 12. Salto de página (versión 0.2.5)
+- [x] 13. Encabezado, pie y número de página (versión 0.2.5)
 
 ### Contenido y herramientas
-- [ ] 14. Insertar imágenes y cambiarles el tamaño
-- [ ] 15. Tablas básicas: crear, agregar y quitar filas y columnas
-- [ ] 16. Buscar y reemplazar
-- [ ] 17. Corrector ortográfico en español
-- [ ] 18. Guardado automático y recuperación si se cierra de golpe
-- [ ] 19. Imprimir
-- [ ] 20. Abrir y guardar DOCX (Word)
+- [x] 14. Insertar imágenes y cambiarles el tamaño (versión 0.2.7)
+- [x] 15. Tablas básicas: crear, agregar y quitar filas y columnas (versión 0.2.7)
+- [x] 16. Buscar y reemplazar (versión 0.2.7)
+- [x] 17. Corrector ortográfico en español, con idioma a elección (versión 0.2.7)
+- [x] 18. Guardado automático y recuperación si se cierra de golpe (versión 0.2.8)
+- [x] 19. Imprimir (versión 0.2.8)
+- [x] 20. Abrir y guardar DOCX (Word) (versión 0.2.8)
 
 ## Prioridad media
 

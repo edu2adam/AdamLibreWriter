@@ -2,8 +2,12 @@
 //! adentro la tipografía, así que se ve igual en todos lados. El texto se puede buscar y
 //! copiar.
 
+use super::color::Color;
+use super::editor::Editor;
 use super::fonts::{self, Face, Glyph, SLANT, THICKENING};
-use super::layout::{Layout, MARGIN, PAGE_HEIGHT, PAGE_WIDTH, Piece, TEXT_WIDTH};
+use super::layout::{BORDER, Bar, Layout, Piece, Row};
+use super::page::Part;
+use super::picture::Picture;
 use pdf_writer::types::{CidFontType, FontFlags, SystemInfo, TextRenderingMode, UnicodeCmap};
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref, Str, TextStr};
 use std::collections::{BTreeMap, BTreeSet};
@@ -35,22 +39,44 @@ const SYSTEM: SystemInfo = SystemInfo {
     supplement: 0,
 };
 
-pub fn export(layout: &Layout, title: &str) -> Result<Exported, String> {
+pub fn export(editor: &Editor, title: &str) -> Result<Exported, String> {
     let mut pdf = Pdf::new();
     let mut next = Ref::new(1);
     let (catalog, tree, info) = (next.bump(), next.bump(), next.bump());
     let mut used = Fonts::new();
     let mut missing = BTreeSet::new();
 
+    let sheet = *editor.body_layout().frame();
+    // Cada archivo de imagen va una sola vez, aunque se repita.
+    let mut pictures: BTreeMap<usize, (Picture, Ref)> = BTreeMap::new();
     let mut contents = Vec::new();
-    for page in 0..layout.page_count() {
+    for page in 0..editor.page_count() {
         let mut content = Content::new();
-        for (_, line, top) in layout.page_lines(page) {
-            let baseline = PAGE_HEIGHT - top - line.extent.ascent;
-            for piece in &line.pieces {
-                write_piece(&mut content, piece, baseline, &mut used, &mut missing);
+        let mut write = |layout: &Layout, page: usize| {
+            for (_, line, left, top) in layout.page_lines(page) {
+                let start = (left, sheet.page_height - top - line.above);
+                write_bars(&mut content, &line.highlights(), start);
+                for piece in line.label.iter().chain(&line.pieces) {
+                    if let Some(picture) = piece.picture {
+                        let known = pictures.entry(picture.id());
+                        known.or_insert_with(|| (picture, next.bump()));
+                        write_picture(&mut content, picture, start.0 + piece.x, start.1);
+                    }
+                    write_piece(&mut content, piece, start, &mut used, &mut missing);
+                }
+                write_bars(&mut content, &line.strokes(), start);
             }
-            underline(&mut content, &line.pieces, baseline);
+            let frame = layout.frame();
+            let corner = (frame.left, sheet.page_height - frame.top);
+            for row in layout.page_rows(page).filter(|r| r.borders) {
+                write_borders(&mut content, row, corner);
+            }
+        };
+        write(editor.body_layout(), page);
+        for part in [Part::Header, Part::Footer] {
+            if let Some(band) = editor.band(part, page) {
+                write(&band, 0);
+            }
         }
         contents.push(content.finish());
     }
@@ -73,7 +99,7 @@ pub fn export(layout: &Layout, title: &str) -> Result<Exported, String> {
     for (id, content) in page_refs.into_iter().zip(contents) {
         let content_id = next.bump();
         let mut page = pdf.page(id);
-        page.media_box(Rect::new(0.0, 0.0, PAGE_WIDTH, PAGE_HEIGHT))
+        page.media_box(Rect::new(0.0, 0.0, sheet.page_width, sheet.page_height))
             .parent(tree)
             .contents(content_id);
         let mut resources = page.resources();
@@ -82,10 +108,18 @@ pub fn export(layout: &Layout, title: &str) -> Result<Exported, String> {
             dict.pair(Name(used.name.as_bytes()), *font);
         }
         dict.finish();
+        let mut dict = resources.x_objects();
+        for (id, (_, object)) in &pictures {
+            dict.pair(Name(format!("I{id}").as_bytes()), *object);
+        }
+        dict.finish();
         resources.finish();
         page.finish();
         pdf.stream(content_id, &compress(&content))
             .filter(Filter::FlateDecode);
+    }
+    for (picture, id) in pictures.into_values() {
+        embed_picture(&mut pdf, &mut next, id, picture)?;
     }
     for (used, id) in fonts {
         write_font(&mut pdf, &mut next, id, used).map_err(|e| {
@@ -106,7 +140,7 @@ fn compress(data: &[u8]) -> Vec<u8> {
 fn write_piece(
     content: &mut Content,
     piece: &Piece,
-    baseline: f32,
+    (left, baseline): (f32, f32),
     used: &mut Fonts,
     missing: &mut BTreeSet<char>,
 ) {
@@ -114,7 +148,8 @@ fn write_piece(
         return;
     }
     let face = fonts::face(piece.style);
-    let size = piece.style.size.points();
+    let size = piece.style.points();
+    let baseline = baseline + piece.rise;
     let count = used.len();
     let used = used.entry(&face.key).or_insert_with(|| Used {
         face,
@@ -131,17 +166,20 @@ fn write_piece(
     };
     let slant = if face.fake_italic { SLANT } else { 0.0 };
 
+    let [r, g, b] = channels(piece.style.color.unwrap_or(Color::BLACK));
+    content.set_fill_rgb(r, g, b);
     content.begin_text();
     content.set_font(Name(used.name.as_bytes()), size);
     // Sin negrita propia, se le agrega un contorno.
     let mode = if face.fake_bold {
+        content.set_stroke_rgb(r, g, b);
         content.set_line_width(THICKENING * size);
         TextRenderingMode::FillStroke
     } else {
         TextRenderingMode::Fill
     };
     content.set_text_rendering_mode(mode);
-    let mut x = MARGIN + piece.x;
+    let mut x = left + piece.x;
     // Tramos seguidos de figuras sobre la línea de base; el resto se ubica una por una.
     let mut pending: Vec<(u16, f32)> = Vec::new();
     let mut start = x;
@@ -207,22 +245,114 @@ fn is_invisible(c: char) -> bool {
     matches!(c, '\u{200b}'..='\u{200f}' | '\u{fe00}'..='\u{fe0f}' | '\u{2060}')
 }
 
-/// Una sola línea por debajo de todo lo subrayado que esté seguido.
-fn underline(content: &mut Content, pieces: &[Piece], baseline: f32) {
-    for run in pieces.chunk_by(|a, b| a.style.same_line(b.style)) {
-        if !run[0].style.underline {
+fn channels(color: Color) -> [f32; 3] {
+    color.0.map(|c| f32::from(c) / 255.0)
+}
+
+fn write_bars(content: &mut Content, bars: &[Bar], (left, baseline): (f32, f32)) {
+    for bar in bars {
+        let [r, g, b] = channels(bar.color);
+        let y = baseline - bar.top - bar.height;
+        content.set_fill_rgb(r, g, b);
+        content.rect(left + bar.from, y, bar.to - bar.from, bar.height);
+        content.fill_nonzero();
+    }
+}
+
+/// Las líneas de una fila: las de los costados de cada celda, la de abajo y la de arriba, que
+/// comparte con la fila anterior.
+fn write_borders(content: &mut Content, row: &Row, (left, top): (f32, f32)) {
+    content.set_stroke_rgb(0.0, 0.0, 0.0);
+    content.set_line_width(BORDER);
+    // Que las esquinas queden cerradas.
+    content.set_line_cap(pdf_writer::types::LineCapStyle::ProjectingSquareCap);
+    let (above, below) = (top - row.top, top - row.bottom);
+    let first = left + row.edges[0];
+    let last = left + row.edges[row.edges.len() - 1];
+    for edge in &row.edges {
+        content.move_to(left + edge, above);
+        content.line_to(left + edge, below);
+    }
+    for y in [above, below] {
+        content.move_to(first, y);
+        content.line_to(last, y);
+    }
+    content.stroke();
+}
+
+fn write_picture(content: &mut Content, picture: Picture, x: f32, baseline: f32) {
+    let (width, height) = (picture.width.points(), picture.height.points());
+    content.save_state();
+    content.transform([width, 0.0, 0.0, height, x, baseline]);
+    content.x_object(Name(format!("I{}", picture.id()).as_bytes()));
+    content.restore_state();
+}
+
+/// Pone el archivo de una imagen. Las fotos JPEG van como están; las demás, sin comprimir con
+/// pérdida y con su transparencia aparte.
+fn embed_picture(pdf: &mut Pdf, next: &mut Ref, id: Ref, picture: Picture) -> Result<(), String> {
+    let source = picture.source();
+    let (width, height) = (source.width as i32, source.height as i32);
+    let components = jpeg_components(&source.data);
+    if source.format == image::ImageFormat::Jpeg
+        && let Some(components @ (1 | 3)) = components
+    {
+        let mut object = pdf.image_xobject(id, &source.data);
+        object.filter(Filter::DctDecode);
+        object.width(width).height(height).bits_per_component(8);
+        if components == 1 {
+            object.color_space().device_gray();
+        } else {
+            object.color_space().device_rgb();
+        }
+        return Ok(());
+    }
+    let pixels = source.decode();
+    let pixels = pixels
+        .ok_or("Una de las imágenes está dañada.")?
+        .into_rgba8();
+    let colors: Vec<u8> = pixels.pixels().flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let alpha: Vec<u8> = pixels.pixels().map(|p| p[3]).collect();
+    let mask = alpha.iter().any(|a| *a < 255).then(|| next.bump());
+    let data = compress(&colors);
+    let mut object = pdf.image_xobject(id, &data);
+    object.filter(Filter::FlateDecode);
+    object.width(width).height(height).bits_per_component(8);
+    object.color_space().device_rgb();
+    if let Some(mask) = mask {
+        object.s_mask(mask);
+    }
+    object.finish();
+    if let Some(mask) = mask {
+        let data = compress(&alpha);
+        let mut object = pdf.image_xobject(mask, &data);
+        object.filter(Filter::FlateDecode);
+        object.width(width).height(height).bits_per_component(8);
+        object.color_space().device_gray();
+    }
+    Ok(())
+}
+
+/// Cuántos colores tiene un JPEG: 1 si es en grises, 3 en colores y 4 si es para imprenta.
+fn jpeg_components(data: &[u8]) -> Option<u8> {
+    let mut i = 2;
+    loop {
+        // Cada parte: FF, de qué es, y cuánto mide.
+        while *data.get(i)? != 0xff {
+            i += 1;
+        }
+        let kind = *data.get(i + 1)?;
+        if kind == 0xff {
+            i += 1;
             continue;
         }
-        let (offset, thickness) = fonts::underline(run[0].style);
-        let last = &run[run.len() - 1];
-        let start = run[0].x;
-        // Los espacios que quedan fuera del margen no se subrayan.
-        let end = (last.x + last.width).min(TEXT_WIDTH);
-        if end > start {
-            let y = baseline - offset - thickness / 2.0;
-            content.rect(MARGIN + start, y, end - start, thickness);
-            content.fill_nonzero();
+        let start_of_frame = matches!(kind, 0xc0..=0xcf) && !matches!(kind, 0xc4 | 0xc8 | 0xcc);
+        if start_of_frame {
+            // Más de 8 bits por color no todos los lectores lo muestran.
+            return (*data.get(i + 4)? == 8).then_some(*data.get(i + 9)?);
         }
+        let length = u16::from_be_bytes([*data.get(i + 2)?, *data.get(i + 3)?]);
+        i += 2 + usize::from(length);
     }
 }
 

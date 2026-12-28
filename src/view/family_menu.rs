@@ -8,8 +8,8 @@ use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 use eframe::egui::{self, Button, Id, Key, PopupCloseBehavior, RichText, TextEdit, vec2};
 
 /// Ancho del botón, y cuántas letras del nombre entran.
-const WIDTH: f32 = 176.0;
-const LETTERS: usize = 22;
+const WIDTH: f32 = 142.0;
+const LETTERS: usize = 17;
 const LIST_WIDTH: f32 = 260.0;
 
 impl View {

@@ -1,0 +1,10 @@
+Diccionarios del corrector ortográfico, en formato Hunspell. Cada .zip tiene los dos archivos
+del diccionario (.aff y .dic) y su licencia completa (LICENCIA.txt).
+
+es-AR, es-ES, es-MX   RLA-ES                       GPL 3, LGPL 3 o MPL 1.1
+en-US, en-GB          SCOWL                        MIT y BSD
+pt-BR                 VERO, Raimundo Santos Moura  LGPL 3 o MPL 2.0
+pt-PT                 Projecto Natura              GPL 2, LGPL 2.1 o MPL 1.1
+fr-FR                 Dicollecte / Grammalecte     MPL 2.0
+
+Son los de los paquetes dictionary-* de https://github.com/wooorm/dictionaries, sin cambios.

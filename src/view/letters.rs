@@ -1,5 +1,6 @@
 //! Las letras del documento: le da a egui las tipografías que hacen falta y las dibuja.
 
+use super::theme;
 use crate::model::fonts::{Face, SLANT, THICKENING, face};
 use crate::model::text::Style;
 use eframe::egui::emath::TSTransform;
@@ -8,7 +9,7 @@ use eframe::egui::epaint::text::VariationCoords;
 use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Pos2, vec2};
 use std::sync::Arc;
 
-/// La tinta es negra con cualquier tema, como en el PDF.
+/// Color de lo que no tiene uno elegido. Es negro con cualquier tema, como en el PDF.
 pub const INK: Color32 = Color32::BLACK;
 /// Tamaño, en píxeles, hasta el que egui dibuja bien cada letra. Las más grandes se dibujan
 /// con este y se amplían: si no, no aparecerían.
@@ -72,11 +73,12 @@ impl Letters {
             self.missing.push(face);
             name = FontFamily::Proportional; // por este cuadro
         }
-        let size = style.size.points() * scale;
+        let ink = style.color.map_or(INK, |c| theme::color(c.0));
+        let size = style.points() * scale;
         let limit = MAX_PIXELS / painter.pixels_per_point();
         let galley =
-            painter.layout_no_wrap(text.to_owned(), FontId::new(size.min(limit), name), INK);
-        let mut shape = TextShape::new(Pos2::ZERO, galley, INK);
+            painter.layout_no_wrap(text.to_owned(), FontId::new(size.min(limit), name), ink);
+        let mut shape = TextShape::new(Pos2::ZERO, galley, ink);
         if size > limit {
             shape.transform(TSTransform::from_scaling(size / limit));
         }

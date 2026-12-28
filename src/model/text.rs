@@ -1,11 +1,26 @@
 //! El texto con formato: párrafos hechos de letras, cada una con su estilo.
 
+use super::color::Color;
 use super::fonts::Family;
+use super::format::Format;
+use super::picture::Picture;
 use std::ops::Range;
 use unicode_normalization::UnicodeNormalization;
 
 /// Salto de renglón dentro de un párrafo (Mayús+Entrar).
 pub const LINE_BREAK: char = '\n';
+
+/// Número de la página, y cuántas hay. Solo en el encabezado y el pie. Son códigos que Unicode
+/// reserva para uso interno: nunca vienen de afuera.
+pub const PAGE_NUMBER: char = '\u{fdd0}';
+pub const PAGE_COUNT: char = '\u{fdd1}';
+
+/// El lugar de una imagen.
+pub const OBJECT: char = '\u{fffc}';
+
+pub fn is_field(ch: char) -> bool {
+    matches!(ch, PAGE_NUMBER | PAGE_COUNT)
+}
 
 /// Tamaño de letra, en décimas de punto: así «10,5» es exacto.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
@@ -91,8 +106,36 @@ pub struct Style {
     pub bold: bool,
     pub italic: bool,
     pub underline: bool,
+    pub strike: bool,
+    pub script: Script,
     pub size: Size,
     pub family: Family,
+    /// Sin elegir es el automático: negro.
+    pub color: Option<Color>,
+    pub highlight: Option<Color>,
+}
+
+/// Letra chica por encima o por debajo del renglón.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub enum Script {
+    #[default]
+    Normal,
+    Super,
+    Sub,
+}
+
+impl Script {
+    /// Tamaño de la letra, en relación al que tendría. Es el que usa LibreOffice.
+    pub const SCALE: f32 = 0.58;
+
+    /// Cuánto sube, en relación al alto del renglón que le corresponde.
+    pub fn rise(self) -> f32 {
+        match self {
+            Self::Normal => 0.0,
+            Self::Super => 0.34,
+            Self::Sub => -0.08,
+        }
+    }
 }
 
 /// Cada formato que se puede poner o quitar.
@@ -101,12 +144,19 @@ pub enum Attribute {
     Bold,
     Italic,
     Underline,
+    Strike,
+    Super,
+    Sub,
 }
 
 impl Style {
-    /// El subrayado (o su ausencia) sigue igual de una letra a la otra.
-    pub fn same_line(self, other: Self) -> bool {
-        self.underline == other.underline && self.size == other.size && self.family == other.family
+    /// Tamaño con el que se dibuja la letra, en puntos.
+    pub fn points(self) -> f32 {
+        let size = self.size.points();
+        match self.script {
+            Script::Normal => size,
+            Script::Super | Script::Sub => size * Script::SCALE,
+        }
     }
 
     pub fn has(self, attribute: Attribute) -> bool {
@@ -114,6 +164,9 @@ impl Style {
             Attribute::Bold => self.bold,
             Attribute::Italic => self.italic,
             Attribute::Underline => self.underline,
+            Attribute::Strike => self.strike,
+            Attribute::Super => self.script == Script::Super,
+            Attribute::Sub => self.script == Script::Sub,
         }
     }
 
@@ -122,6 +175,11 @@ impl Style {
             Attribute::Bold => self.bold = on,
             Attribute::Italic => self.italic = on,
             Attribute::Underline => self.underline = on,
+            Attribute::Strike => self.strike = on,
+            // Uno reemplaza al otro.
+            Attribute::Super if on => self.script = Script::Super,
+            Attribute::Sub if on => self.script = Script::Sub,
+            Attribute::Super | Attribute::Sub => self.script = Script::Normal,
         }
         self
     }
@@ -131,6 +189,31 @@ impl Style {
 pub struct Char {
     pub ch: char,
     pub style: Style,
+    /// La imagen, si no es una letra.
+    pub picture: Option<Picture>,
+}
+
+impl Char {
+    pub fn new(ch: char, style: Style) -> Self {
+        Self {
+            ch,
+            style,
+            picture: None,
+        }
+    }
+
+    pub fn picture(picture: Picture, style: Style) -> Self {
+        Self {
+            ch: OBJECT,
+            // El subrayado y lo demás son para las letras.
+            style: Style {
+                size: style.size,
+                family: style.family,
+                ..Style::default()
+            },
+            picture: Some(picture),
+        }
+    }
 }
 
 #[derive(Clone, Default, Debug)]
@@ -139,18 +222,25 @@ pub struct Paragraph {
     /// Formato de un párrafo sin letras: da la altura del renglón y el estilo de lo que se
     /// escriba. Si tiene letras no se usa.
     pub mark: Style,
+    pub format: Format,
 }
 
 impl Paragraph {
     pub fn new(chars: Vec<Char>, mark: Style) -> Self {
-        Self { chars, mark }
+        Self {
+            chars,
+            mark,
+            format: Format::default(),
+        }
     }
 }
 
 /// Dos párrafos son iguales si se ven iguales.
 impl PartialEq for Paragraph {
     fn eq(&self, other: &Self) -> bool {
-        self.chars == other.chars && (!self.chars.is_empty() || self.mark == other.mark)
+        self.chars == other.chars
+            && self.format == other.format
+            && (!self.chars.is_empty() || self.mark == other.mark)
     }
 }
 
@@ -197,15 +287,29 @@ impl Text {
         let paragraph = |line: &str| {
             // Los acentos sueltos se unen a su letra: así cada letra es una sola.
             let chars = line.nfc().filter_map(clean);
-            let chars = chars.map(|ch| Char { ch, style }).collect();
+            let chars = chars.map(|ch| Char::new(ch, style)).collect();
             Paragraph::new(chars, style)
         };
         Self::new(text.split('\n').map(paragraph).collect())
     }
 
-    /// Un salto de párrafo.
-    pub fn paragraph_break(style: Style) -> Self {
-        Self::new(vec![Paragraph::new(Vec::new(), style); 2])
+    /// Con ese formato en el primer párrafo, y el que le sigue en los demás.
+    pub fn formatted(mut self, format: Format) -> Self {
+        self.edit(|i, paragraph| {
+            paragraph.format = if i == 0 { format } else { format.following() };
+        });
+        self
+    }
+
+    /// Cambia los párrafos de a uno.
+    pub fn edit(&mut self, mut change: impl FnMut(usize, &mut Paragraph)) {
+        for (i, paragraph) in self.paragraphs.iter_mut().enumerate() {
+            change(i, paragraph);
+        }
+    }
+
+    pub fn has_fields(&self) -> bool {
+        self.chars().any(|c| is_field(c.ch))
     }
 
     pub fn paragraphs(&self) -> &[Paragraph] {
@@ -232,7 +336,13 @@ impl Text {
     pub fn to_plain(&self) -> String {
         let lines = self.paragraphs.iter();
         let lines: Vec<String> = lines
-            .map(|p| p.chars.iter().map(|c| c.ch).collect())
+            .map(|p| {
+                p.chars
+                    .iter()
+                    .map(|c| c.ch)
+                    .filter(|c| !is_field(*c) && *c != OBJECT)
+                    .collect()
+            })
             .collect();
         lines.join("\n")
     }
@@ -240,8 +350,11 @@ impl Text {
     pub fn slice(&self, range: Range<Position>) -> Self {
         let (start, end) = (range.start, range.end);
         let part = |paragraph: usize, chars: Range<usize>| {
-            let Paragraph { chars: all, mark } = &self.paragraphs[paragraph];
-            Paragraph::new(all[chars].to_vec(), *mark)
+            let whole = &self.paragraphs[paragraph];
+            Paragraph {
+                chars: whole.chars[chars].to_vec(),
+                ..*whole
+            }
         };
         if start.paragraph == end.paragraph {
             return Self::new(vec![part(start.paragraph, start.offset..end.offset)]);
@@ -254,7 +367,7 @@ impl Text {
     }
 
     /// Cambia un pedazo por otro. Todas las ediciones pasan por acá. El párrafo en el que
-    /// termina conserva su marca.
+    /// termina conserva su marca y su formato.
     pub fn replace(&mut self, range: Range<Position>, new: &Text) {
         let (start, end) = (range.start, range.end);
         if start.paragraph == end.paragraph && new.paragraphs.len() == 1 {
@@ -272,12 +385,17 @@ impl Text {
             .chars
             .extend_from_slice(&tail.chars[end.offset..]);
         paragraphs[last].mark = tail.mark;
+        paragraphs[last].format = tail.format;
         self.paragraphs
             .splice(start.paragraph..=end.paragraph, paragraphs);
     }
 
     pub fn set_mark(&mut self, paragraph: usize, mark: Style) {
         self.paragraphs[paragraph].mark = mark;
+    }
+
+    pub fn set_format(&mut self, paragraph: usize, format: Format) {
+        self.paragraphs[paragraph].format = format;
     }
 
     /// Dónde termina este pedazo si se lo pone en `start`.
@@ -323,7 +441,7 @@ pub fn clean(ch: char) -> Option<char> {
         '\t' | LINE_BREAK => Some(ch),
         // Así escriben el salto de renglón Word y Unicode.
         '\u{b}' | '\u{2028}' => Some(LINE_BREAK),
-        '\u{fffe}' | '\u{ffff}' | '\u{feff}' => None,
+        '\u{fffe}' | '\u{ffff}' | '\u{feff}' | '\u{fdd0}'..='\u{fdef}' | OBJECT => None,
         c if c.is_control() => None,
         c => Some(c),
     }

@@ -6,4 +6,4 @@ Exec=AdamLibreWriter %F
 Icon=adam-libre-writer
 Terminal=false
 Categories=Office;WordProcessor;
-MimeType=application/vnd.oasis.opendocument.text;
+MimeType=application/vnd.oasis.opendocument.text;application/vnd.openxmlformats-officedocument.wordprocessingml.document;

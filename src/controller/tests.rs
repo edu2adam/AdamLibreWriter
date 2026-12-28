@@ -2,9 +2,11 @@
 
 use super::*;
 use crate::model::fonts::Family;
-use crate::model::layout::{MARGIN, PAGE_WIDTH};
 use crate::model::text::{Position, Size};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+
+/// Dos centímetros, en puntos.
+const MARGIN: f32 = 56.69;
 
 const CTRL: Modifiers = Modifiers {
     ctrl: true,
@@ -21,7 +23,11 @@ struct Window {
 impl Window {
     fn new() -> Self {
         let ctx = egui::Context::default();
-        let app = App::start(&ctx, Preferences::load(|_| None), Vec::new());
+        let app = App::start(
+            &ctx,
+            Preferences::load(|key| (key == "idioma").then(|| "es-AR".into())),
+            Vec::new(),
+        );
         let mut window = Self {
             ctx,
             app,
@@ -49,6 +55,7 @@ impl Window {
             let mut commands = Commands::default();
             app.draw(ui, &mut commands);
             app.execute_all(&ctx, commands);
+            app.autosave(&ctx);
         });
         output.textures_delta.clear();
     }
@@ -129,7 +136,7 @@ fn escribir_guardar_y_abrir() {
     other.write("X");
     // Otro programa lo cambió: no hay que pisarlo.
     std::fs::write(&file, b"otra cosa").unwrap();
-    assert!(!other.app.save(&ctx, false));
+    assert!(!other.app.save(&ctx, None));
     assert!(other.app.model.error.is_some());
     assert_eq!(std::fs::read(&file).unwrap(), b"otra cosa");
     std::fs::remove_dir_all(folder).unwrap();
@@ -141,7 +148,7 @@ fn seleccionar_con_el_puntero() {
     w.write("Una palabra larga");
     let shown = Rect::from_min_size(Pos2::ZERO, vec2(1100.0, 800.0));
     // La hoja está centrada: se busca el primer renglón de arriba hacia abajo.
-    let left = (shown.width() - PAGE_WIDTH * 4.0 / 3.0) / 2.0 + MARGIN * 4.0 / 3.0;
+    let left = (shown.width() - 595.28 * 4.0 / 3.0) / 2.0 + MARGIN * 4.0 / 3.0;
     let x = |offset| w.editor().layout().baseline(Position::new(0, offset)).x - MARGIN;
     let (from, to) = (x(4) * 4.0 / 3.0 + left, x(11) * 4.0 / 3.0 + left);
     w.mouse(pos2(from, 187.0), true);
@@ -248,7 +255,7 @@ fn cambiar_el_tamaño_de_letra() {
     assert_eq!(points(&w), Some(11.0));
 
     // Escribirlo en el campo de la barra: lo que se teclea no va al documento.
-    let field = pos2(212.0, 60.0);
+    let field = pos2(294.0, 60.0);
     w.mouse(field, true);
     w.mouse(field, false);
     assert!(w.app.view.is_typing_size());
@@ -285,7 +292,7 @@ fn cambiar_el_tamaño_de_letra() {
 fn cambiar_la_tipografía() {
     let mut w = Window::new();
     let name = |w: &Window| w.editor().family().map(Family::name);
-    let menu = pos2(60.0, 60.0);
+    let menu = pos2(190.0, 60.0);
     w.write("Hola");
     w.key(Key::A, CTRL);
     let ctx = w.ctx.clone();
@@ -322,4 +329,342 @@ fn cambiar_la_tipografía() {
         (w.text().as_str(), name(&w)),
         ("Hola", Some("Liberation Serif"))
     );
+}
+
+#[test]
+fn formato_de_la_letra_y_del_párrafo() {
+    use crate::model::color::Color;
+    use crate::model::format::Align;
+    use crate::model::text::Script;
+    let mut w = Window::new();
+    let shift = CTRL | Modifiers::SHIFT;
+    let align = |w: &Window| w.editor().common_format(|f| f.align);
+    w.write("uno");
+    w.key(Key::E, CTRL);
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(align(&w), Some(Align::Center), "sigue en el párrafo nuevo");
+    w.key(Key::J, CTRL);
+    w.key(Key::P, shift);
+    w.key(Key::T, shift);
+    w.write("dos");
+    let style = w.editor().style();
+    assert_eq!((style.script, style.strike), (Script::Super, true));
+    w.key(Key::B, shift);
+    assert_eq!(w.editor().style().script, Script::Sub);
+    assert!(!w.editor().style().bold);
+    w.key(Key::A, CTRL);
+    assert_eq!(align(&w), None);
+
+    let click = |w: &mut Window, x: f32, y: f32| {
+        w.mouse(pos2(x, y), true);
+        w.mouse(pos2(x, y), false);
+        // Los menús tardan un cuadro en acomodarse.
+        w.frame(Vec::new());
+        w.frame(Vec::new());
+    };
+    // Los botones de la barra: a la derecha, y el resaltado, que se pone y se saca.
+    click(&mut w, 918.0, 60.0);
+    assert_eq!(align(&w), Some(Align::Right));
+    click(&mut w, 700.0, 60.0);
+    let yellow = Color([255, 255, 0]);
+    assert_eq!(w.editor().highlight(), Some(Some(yellow)));
+    click(&mut w, 700.0, 60.0);
+    assert_eq!(w.editor().highlight(), Some(None));
+
+    // Un color de la paleta queda para la próxima vez.
+    click(&mut w, 677.0, 60.0);
+    click(&mut w, 713.0, 159.0);
+    let red = Color([255, 0, 0]);
+    assert_eq!(w.editor().color(), Some(Some(red)));
+    assert_eq!(w.app.model.preferences.ink, red);
+
+    // Una medida escrita en el menú del párrafo no va al documento.
+    click(&mut w, 1050.0, 60.0);
+    click(&mut w, 1002.0, 309.0);
+    w.write("1,5");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.frame(Vec::new());
+    let left = |w: &Window| w.editor().common_format(|f| f.left.cm());
+    assert_eq!((w.text().as_str(), left(&w)), ("uno\ndos", Some(1.5)));
+    w.key(Key::Escape, Modifiers::NONE);
+    w.frame(Vec::new());
+    w.key(Key::Z, CTRL);
+    assert_eq!(left(&w), Some(0.0));
+    assert_eq!(w.editor().color(), Some(Some(red)), "se deshace aparte");
+}
+
+#[test]
+fn una_hoja_nueva_queda_a_la_vista() {
+    let mut w = Window::new();
+    w.write("hola");
+    w.key(Key::Enter, CTRL);
+    w.write("x");
+    w.frame(Vec::new());
+    let (caret, height) = w.editor().caret();
+    assert_eq!(caret.page, 1);
+    // En la pantalla, al 100 %, con el espacio que hay arriba y entre las hojas.
+    let bottom = (12.0 + 841.89 + 12.0 + caret.y + height) * 4.0 / 3.0;
+    let (top, size) = w.app.view.visible().unwrap();
+    assert!(bottom <= top + size, "{bottom} {top} {size}");
+}
+
+#[test]
+fn encabezado_con_el_puntero() {
+    use crate::model::page::Part;
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    w.write("cuerpo");
+    w.app.execute(&ctx, Command::SetBand(Part::Header, true));
+    w.write("arriba");
+    assert_eq!(w.editor().part(), Part::Header);
+    // Esc vuelve al texto, y ahí no hace nada más.
+    w.key(Key::Escape, Modifiers::NONE);
+    w.write("!");
+    w.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(
+        (w.text().as_str(), w.editor().part()),
+        ("cuerpo!", Part::Body)
+    );
+    // Un clic en cada parte pasa a escribir ahí.
+    w.frame(Vec::new());
+    let click = |w: &mut Window, y: f32| {
+        w.mouse(pos2(300.0, y), true);
+        w.mouse(pos2(300.0, y), false);
+    };
+    click(&mut w, 185.0);
+    w.key(Key::End, Modifiers::NONE);
+    w.write(" de todo");
+    assert_eq!(
+        (w.text().as_str(), w.editor().part()),
+        ("arriba de todo", Part::Header)
+    );
+    click(&mut w, 400.0);
+    assert_eq!(w.editor().part(), Part::Body);
+    w.key(Key::Num1, CTRL | Modifiers::SHIFT);
+    let role = w.editor().common_format(|f| f.role);
+    assert_eq!(role, Some(crate::model::role::Role::Heading(1)));
+
+    // Guardar y abrir conserva el encabezado.
+    let folder = folder("encabezado");
+    let file = folder.join("a.odt");
+    assert!(w.app.save_to(&ctx, file.clone()));
+    let mut other = Window::new();
+    other.app.open_path(&ctx, &file);
+    assert!(other.app.model.error.is_none());
+    let document = other.editor().document();
+    assert_eq!(document.header.to_plain(), "arriba de todo");
+    assert_eq!(document, w.editor().document());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn buscar_y_reemplazar_con_el_teclado() {
+    let mut w = Window::new();
+    w.write("la casa y otra casa, no la cosa");
+    w.key(Key::Home, CTRL);
+    let ctrl = |w: &mut Window, key| w.key(key, CTRL);
+    ctrl(&mut w, Key::H);
+    w.frame(Vec::new());
+    // Lo que se escribe va a la barra, no al documento.
+    w.write("casa");
+    w.frame(Vec::new());
+    assert_eq!(w.app.model.search.found.len(), 2);
+    assert_eq!(w.editor().selected().to_plain(), "casa");
+    let first = w.editor().selection();
+    w.key(Key::Enter, Modifiers::NONE);
+    let second = w.editor().selection();
+    assert!(second.start > first.start);
+    // Después de la última sigue la primera.
+    w.key(Key::F3, Modifiers::NONE);
+    assert_eq!(w.editor().selection(), first);
+    w.key(Key::F3, Modifiers::SHIFT);
+    assert_eq!(w.editor().selection(), second);
+
+    let ctx = w.ctx.clone();
+    w.app
+        .execute(&ctx, Command::SetReplacement("quinta".into()));
+    w.app.execute(&ctx, Command::ReplaceAll);
+    assert_eq!(w.text(), "la quinta y otra quinta, no la cosa");
+    w.frame(Vec::new());
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.app.model.search.open);
+    // Vuelve a escribir en el documento, y todo se deshace junto.
+    ctrl(&mut w, Key::Z);
+    assert_eq!(w.text(), "la casa y otra casa, no la cosa");
+    w.key(Key::End, CTRL);
+    w.write("!");
+    assert_eq!(w.text(), "la casa y otra casa, no la cosa!");
+}
+
+#[test]
+fn corregir_la_ortografía_y_cambiar_el_idioma() {
+    use crate::model::spelling::{available, tests::wait};
+    let language = |code: &str| {
+        let mut all = available().into_iter();
+        let found = all.find(|l| l.code() == code).unwrap();
+        wait(found);
+        found
+    };
+    let (spanish, english) = (language("es-AR"), language("en-US"));
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    assert_eq!(w.editor().page().language, spanish);
+    w.write("un arvol y una cancion");
+    w.key(Key::Home, CTRL);
+    w.key(Key::F7, Modifiers::NONE);
+    assert!(w.app.model.reviewing);
+    assert_eq!(w.editor().selected().to_plain(), "arvol");
+    let place = w.editor().selection();
+    w.app.execute(&ctx, Command::Correct(place, "árbol".into()));
+    assert_eq!(w.text(), "un árbol y una cancion");
+    w.app.execute(&ctx, Command::NextMistake);
+    assert_eq!(w.editor().selected().to_plain(), "cancion");
+    w.app
+        .execute(&ctx, Command::AcceptWord("cancion".into(), true));
+    assert_ne!(w.editor().selected().to_plain(), "árbol");
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.app.model.reviewing);
+
+    // En inglés, lo que está mal es lo otro. El idioma va con el documento.
+    w.app.execute(&ctx, Command::SetLanguage(english));
+    w.key(Key::Home, CTRL);
+    w.key(Key::F7, Modifiers::NONE);
+    assert_eq!(w.editor().selected().to_plain(), "un");
+    let folder = folder("idioma");
+    let file = folder.join("a.odt");
+    assert!(w.app.save_to(&ctx, file.clone()));
+    let mut other = Window::new();
+    other.app.open_path(&ctx, &file);
+    assert_eq!(other.editor().page().language, english);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn tabla_e_imagen() {
+    use crate::model::picture::tests::sample;
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    w.app.execute(&ctx, Command::InsertTable(1, 2));
+    w.write("uno");
+    w.key(Key::Tab, Modifiers::NONE);
+    w.write("dos");
+    // Después de la última celda, Tab agrega una fila.
+    w.key(Key::Tab, Modifiers::NONE);
+    w.write("tres");
+    assert_eq!(w.text(), "uno\ndos\ntres\n\n");
+    w.app.execute(&ctx, Command::InsertPicture(sample(40, 20)));
+    assert!(w.editor().picture().is_some(), "queda seleccionada");
+    w.frame(Vec::new());
+    w.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(w.text(), "uno\ndos\ntres\n\n");
+}
+
+#[test]
+fn documento_de_word() {
+    let folder = folder("word");
+    let file = folder.join("Año nuevo.docx");
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    w.key(Key::B, CTRL);
+    w.write("hola");
+    assert!(w.app.save_to(&ctx, file.clone()));
+    // Sigue siendo de Word al volver a guardarlo.
+    w.write(" y chau");
+    assert!(w.app.save(&ctx, None), "{:?}", w.app.model.error);
+    assert!(std::fs::read(&file).unwrap().starts_with(b"PK"));
+    let mut other = Window::new();
+    other.app.open_path(&ctx, &file);
+    assert!(other.app.model.error.is_none());
+    assert_eq!(other.text(), "hola y chau");
+    assert!(other.editor().body().chars().all(|c| c.style.bold));
+    // Con el nombre cambiado se abre igual.
+    let disguised = folder.join("a.odt");
+    std::fs::copy(&file, &disguised).unwrap();
+    other.app.open_path(&ctx, &disguised);
+    assert_eq!(other.text(), "hola y chau");
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn guardado_automático() {
+    let folder = folder("solo");
+    let file = folder.join("a.odt");
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    w.app.recovery = Recovery::start(folder.join("copias")).0;
+    let later = |w: &mut Window| {
+        w.time += 15.0;
+        w.frame(Vec::new());
+        w.frame(Vec::new());
+    };
+    // Mientras se escribe no hace nada; al parar, guarda una copia.
+    w.write("uno");
+    assert!(!w.app.model.copied);
+    later(&mut w);
+    assert!(w.app.model.copied);
+    assert!(w.app.model.tabs.current().unwrap().is_modified());
+
+    // El archivo cambia solo si se lo eligió.
+    assert!(w.app.save_to(&ctx, file.clone()));
+    w.write(" dos");
+    later(&mut w);
+    let saved = |file: &std::path::Path| {
+        let read = crate::model::file::read(file, &std::fs::read(file).unwrap());
+        read.unwrap().document.body.to_plain()
+    };
+    assert_eq!(saved(&file), "uno");
+    w.app.execute(&ctx, Command::SetAutosave(true));
+    w.write(" tres");
+    later(&mut w);
+    assert_eq!(saved(&file), "uno dos tres");
+    assert!(!w.app.model.tabs.current().unwrap().is_modified());
+
+    // Si otro programa lo cambió, no lo pisa: queda la copia.
+    std::fs::write(&file, "otra cosa").unwrap();
+    w.write(" cuatro");
+    later(&mut w);
+    assert_eq!(std::fs::read(&file).unwrap(), b"otra cosa");
+    assert!(w.app.model.copied);
+
+    // Se cierra de golpe, y la vez siguiente se lo recupera.
+    w.app.recovery.wait();
+    drop(w);
+    let mut other = Window::new();
+    let (recovery, found) = Recovery::start(folder.join("copias"));
+    other.app.recovery = recovery;
+    other.app.model.found = found;
+    assert!(other.app.model.is_asking());
+    other.app.execute(&ctx, Command::Recover);
+    assert_eq!(other.app.model.tabs.len(), 1);
+    assert_eq!(other.text(), "uno dos tres cuatro");
+    assert!(other.app.model.tabs.current().unwrap().is_outdated());
+    other.app.recovery.finish();
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn elegir_qué_imprimir() {
+    use crate::model::printing::{Order, Which};
+    let mut w = Window::new();
+    let ctx = w.ctx.clone();
+    w.write("uno");
+    w.key(Key::Enter, CTRL);
+    w.write("dos");
+    w.key(Key::P, CTRL);
+    let printing = w.app.model.printing.as_ref().unwrap();
+    assert_eq!((printing.count, printing.pages()), (2, Ok(vec![0, 1])));
+    // Con el diálogo abierto no se escribe en el documento.
+    w.write("x");
+    assert_eq!(w.text(), "uno\ndos");
+    let order = Order {
+        which: Which::Some,
+        pages: "2".into(),
+        ..Order::default()
+    };
+    w.app.execute(&ctx, Command::SetOrder(order));
+    let printing = w.app.model.printing.as_ref().unwrap();
+    assert_eq!(printing.pages(), Ok(vec![1]));
+    w.key(Key::Escape, Modifiers::NONE);
+    w.frame(Vec::new());
+    assert!(w.app.model.printing.is_none());
 }

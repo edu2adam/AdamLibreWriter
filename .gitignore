@@ -1,2 +1,4 @@
 /target
 /dist
+# Copias de los archivos que Claude manda por el chat.
+/Claude outputs/

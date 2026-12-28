@@ -2,20 +2,33 @@
 
 mod dialogs;
 mod family_menu;
+mod find_bar;
 mod format_bar;
+mod icons;
 mod letters;
+mod list_menu;
+mod object_bar;
 mod page;
+mod palette;
+mod paragraph_bar;
+mod pictures;
+mod print_dialog;
+mod review_bar;
+mod role_menu;
+mod sheet_menu;
+mod status_bar;
 mod tab_bar;
 mod theme;
 mod toolbar;
 
 use crate::controller::{Command, Commands};
 use crate::model::Model;
+use crate::model::text::Position;
 use crate::model::themes::ThemeChoice;
-use eframe::egui::{self, Align, Button, Layout, vec2};
+use eframe::egui::{self, Button, vec2};
 use tab_bar::tab_bar;
 
-/// Por debajo de este ancho la barra se reparte entre arriba y abajo.
+/// Por debajo de este ancho, los menús pasan al de los ajustes.
 const NARROW: f32 = 620.0;
 
 /// Qué tiene que quedar a la vista en el próximo cuadro.
@@ -37,7 +50,28 @@ pub struct View {
     size_input: Option<String>,
     /// Lo que se busca en la lista de tipografías, mientras está abierta.
     family_filter: Option<String>,
+    /// Paleta de colores abierta, y el color a medida que se está eligiendo.
+    palette: Option<palette::Use>,
+    custom_color: Option<egui::Color32>,
+    paragraph_menu_open: bool,
+    sheet_menu_open: bool,
+    /// Últimas marcas elegidas para las listas con viñetas y numeradas.
+    list_markers: list_menu::Markers,
     letters: letters::Letters,
+    pictures: pictures::Pictures,
+    /// Se está escribiendo en la barra de buscar, y hay que pasar a hacerlo.
+    typing_search: bool,
+    focus_search: bool,
+    /// Lo que se está arrastrando con el puntero.
+    drag: Option<page::Drag>,
+    /// Se apretó el botón sobre una imagen: arrastrar no selecciona texto.
+    on_picture: bool,
+    /// Lo último que se propuso para una palabra mal escrita.
+    suggested: Option<page::Suggestions>,
+    /// Último cambio del texto: documento, momento y dónde quedó el cursor.
+    typed: Option<(egui::Id, u64, Position)>,
+    /// Conservar la proporción al escribir el tamaño de una imagen.
+    free_picture: bool,
 }
 
 impl View {
@@ -62,6 +96,16 @@ impl View {
         self.size_input.is_some()
     }
 
+    /// Se está escribiendo en alguna barra, y no en el documento.
+    pub fn is_typing(&self) -> bool {
+        self.is_typing_size() || self.typing_search
+    }
+
+    /// Pasa a escribir en la barra de buscar.
+    pub fn focus_search(&mut self) {
+        self.focus_search = true;
+    }
+
     /// Pide que algo quede a la vista.
     pub fn follow(&mut self, what: Follow) {
         self.follow = Some(what);
@@ -79,28 +123,37 @@ impl View {
             .show(ui, |ui| self.toolbar(ui, model, narrow, out));
         let Some(document) = model.tabs.current() else {
             self.size_input = None;
+            self.typing_search = false;
             return;
         };
         egui::Panel::top("format")
             .frame(bar)
-            .show(ui, |ui| self.format_bar(ui, document, out));
+            .show(ui, |ui| self.format_bar(ui, model, document, out));
         if model.tabs.len() > 1 {
             egui::Panel::top("tabs")
                 .frame(bar)
                 .show(ui, |ui| tab_bar(ui, model, out));
         }
-        if narrow {
-            egui::Panel::bottom("bottom_bar").frame(bar).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    self.page_controls(ui, document, out);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.add_space((ui.available_width() - 160.0).max(0.0));
-                            self.zoom_controls(ui, model, out);
-                        });
-                    });
-                });
-            });
+        egui::Panel::bottom("status")
+            .frame(bar)
+            .show(ui, |ui| self.status_bar(ui, model, document, out));
+        // Lo que depende de lo que se está haciendo va abajo, para que el texto no se corra.
+        if model.search.open {
+            egui::Panel::bottom("find")
+                .frame(bar)
+                .show(ui, |ui| self.find_bar(ui, model, out));
+        } else {
+            self.typing_search = false;
+        }
+        if model.reviewing {
+            egui::Panel::bottom("review")
+                .frame(bar)
+                .show(ui, |ui| self.review_bar(ui, model, document, out));
+        }
+        if self.has_object_bar(document) {
+            egui::Panel::bottom("object")
+                .frame(bar)
+                .show(ui, |ui| self.object_bar(ui, document, out));
         }
     }
 

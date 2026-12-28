@@ -1,5 +1,7 @@
 //! Deshacer y rehacer.
 
+use super::format::Format;
+use super::page::{Page, Part};
 use super::text::{Position, Style, Text};
 
 /// Cursor y otra punta de la selección.
@@ -10,17 +12,32 @@ pub type Caret = (Position, Position);
 pub enum Kind {
     Typing,
     Erasing,
+    /// Un valor que se va ajustando, por ejemplo al arrastrar un control.
+    Adjusting,
     /// No se junta con nada.
     Single,
 }
 
+/// Lo que un párrafo tiene además de sus letras.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tail {
+    pub mark: Style,
+    pub format: Format,
+}
+
 #[derive(Debug)]
 pub struct Change {
+    /// Qué texto cambió, y en cuál estaba el cursor.
+    pub part: Part,
+    pub home: Part,
     pub start: Position,
     pub removed: Text,
     pub inserted: Text,
-    /// Marca del párrafo en el que termina el cambio, antes y después, si cambió.
-    pub mark: Option<(Style, Style)>,
+    /// Marca y formato del párrafo en el que termina el cambio, antes y después, si
+    /// cambiaron.
+    pub tail: Option<(Tail, Tail)>,
+    /// La hoja antes y después, si cambió.
+    pub page: Option<(Page, Page)>,
     pub before: Caret,
     pub after: Caret,
     pub kind: Kind,
@@ -49,6 +66,11 @@ impl History {
     pub fn mark_saved(&mut self) {
         self.saved = self.current();
         self.sealed = true;
+    }
+
+    /// Lo que hay no está guardado en ningún lado, aunque se deshaga todo.
+    pub fn mark_changed(&mut self) {
+        self.saved = u64::MAX;
     }
 
     /// Lo que se escriba a partir de ahora se deshace aparte.
@@ -92,8 +114,34 @@ impl History {
 
 /// Une a `last` un cambio que lo continúa. Se deshace de a una palabra.
 fn merge(last: &mut Change, new: &Change) -> bool {
-    // Un cambio de marca cierra el paso: el párrafo del final ya puede ser otro.
-    if last.kind != new.kind || last.mark.is_some() {
+    if last.kind != new.kind || last.part != new.part || last.home != new.home {
+        return false;
+    }
+    if let (Some(old), Some(page)) = (&mut last.page, new.page) {
+        // Mientras se ajusta una medida de la hoja, queda la última.
+        let same = new.kind == Kind::Adjusting;
+        if same {
+            old.1 = page.1;
+        }
+        return same;
+    }
+    if last.page.is_some() || new.page.is_some() {
+        return false;
+    }
+    if new.kind == Kind::Adjusting {
+        // Lo mismo, con otro valor: queda el último.
+        let same = new.start == last.start && new.removed == last.inserted;
+        if same {
+            last.inserted = new.inserted.clone();
+            let before = last.tail.or(new.tail).map(|t| t.0);
+            let after = new.tail.or(last.tail).map(|t| t.1);
+            last.tail = before.zip(after);
+            last.after = new.after;
+        }
+        return same;
+    }
+    // Un cambio de marca o de formato cierra el paso: el párrafo del final ya puede ser otro.
+    if last.tail.is_some() {
         return false;
     }
     match new.kind {
@@ -123,9 +171,9 @@ fn merge(last: &mut Change, new: &Change) -> bool {
                 return false;
             }
         }
-        Kind::Single => return false,
+        Kind::Single | Kind::Adjusting => return false,
     }
-    last.mark = new.mark;
+    last.tail = new.tail;
     last.after = new.after;
     true
 }

@@ -1,7 +1,61 @@
 //! El archivo en el disco: saber si otro lo cambió y guardarlo sin riesgos.
 
+use super::import::Read;
+use super::page::Document;
+use super::{docx, odt};
 use std::path::Path;
 use std::time::SystemTime;
+
+/// Los formatos en los que se puede guardar.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Format {
+    Odt,
+    Docx,
+    Pdf,
+}
+
+impl Format {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Odt => "odt",
+            Self::Docx => "docx",
+            Self::Pdf => "pdf",
+        }
+    }
+
+    /// El de un documento, por su nombre. `None` si es de una clase que se puede abrir pero no
+    /// guardar: con macros, plantillas y los del Word viejo.
+    pub fn of(path: &Path) -> Option<Self> {
+        let extension = path.extension().unwrap_or_default();
+        let extension = extension.to_string_lossy().to_lowercase();
+        match extension.as_str() {
+            "docx" => Some(Self::Docx),
+            "doc" | "docm" | "dotx" | "dotm" | "ott" | "pdf" => None,
+            _ => Some(Self::Odt),
+        }
+    }
+
+    /// El documento como archivo de ese formato.
+    pub fn write(self, document: &Document, title: &str) -> Vec<u8> {
+        match self {
+            Self::Docx => docx::write(document, title),
+            _ => odt::write(document, title),
+        }
+    }
+}
+
+/// Lee un documento. El nombre puede no decir la verdad: si no es lo que parece, se prueba con
+/// el otro formato.
+pub fn read(path: &Path, data: &[u8]) -> Result<Read, String> {
+    let name = path.extension().unwrap_or_default().to_string_lossy();
+    let word = name.to_lowercase().starts_with("do");
+    type Reader = fn(&[u8]) -> Result<Read, String>;
+    let mut readers: [Reader; 2] = [odt::read, docx::read];
+    if word {
+        readers.reverse();
+    }
+    readers[0](data).or_else(|e| readers[1](data).map_err(|_| e))
+}
 
 /// La ruta completa como texto, para recordarla.
 pub fn location(path: &Path) -> String {

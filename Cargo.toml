@@ -1,6 +1,6 @@
 [package]
 name = "adam-libre-writer"
-version = "0.2.1"
+version = "0.2.8"
 edition = "2024"
 rust-version = "1.95"
 description = "Procesador de texto multiplataforma escrito en Rust"
@@ -29,7 +29,8 @@ eframe = { version = "0.38.1", default-features = false, features = [
 ] }
 egui = { version = "0.38.1", default-features = false, features = ["monochrome_emoji_fonts"] }
 env_logger = { version = "0.11", default-features = false }
-image = { version = "0.25", default-features = false, features = ["png"] }
+# Las imágenes de los documentos y el icono.
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 log = "0.4"
 # Escribir el PDF, y dejar en él solo las letras que se usan.
 pdf-writer = "0.16"
@@ -40,6 +41,10 @@ quick-xml = "0.41"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 rfd = "0.18"
 serde_json = "1"
+# El corrector ortográfico, compatible con los diccionarios Hunspell.
+spellbook = "0.4"
+# El idioma del sistema, para proponer uno.
+sys-locale = "0.3"
 # Encontrar las tipografías instaladas.
 fontdb = "0.24"
 harfrust = "0.15"
@@ -47,6 +52,16 @@ ttf-parser = "0.25"
 unicode-linebreak = "0.1"
 unicode-normalization = "0.1"
 unicode-segmentation = "1"
+
+# Imprimir en Windows. En los demás sistemas se usa CUPS.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Printing",
+    "Win32_Storage_Xps",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }
 
 [build-dependencies]
 serde_json = "1"

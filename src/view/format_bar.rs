@@ -1,8 +1,11 @@
-//! Barra de formato: tipografía, tamaño de letra, negrita, cursiva y subrayado.
+//! Barra de formato: tipografía, tamaño, estilo y color de la letra. Lo de los párrafos va en
+//! `paragraph_bar`.
 
-use super::View;
 use super::letters::family;
+use super::role_menu::role_menu;
+use super::{View, icons};
 use crate::controller::{Command, Commands};
+use crate::model::Model;
 use crate::model::document::OpenDocument;
 use crate::model::fonts;
 use crate::model::text::{Attribute, Size, Style};
@@ -16,16 +19,24 @@ impl View {
     pub(super) fn format_bar(
         &mut self,
         ui: &mut egui::Ui,
+        model: &Model,
         document: &OpenDocument,
         out: &mut Commands,
     ) {
         // Todos del mismo alto, para que queden alineados aunque la letra sea más grande.
         ui.spacing_mut().interact_size.y = HEIGHT;
+        ui.spacing_mut().item_spacing = vec2(2.0, 4.0);
         ui.horizontal_wrapped(|ui| {
+            role_menu(ui, document, out);
             self.family_menu(ui, document, HEIGHT, out);
             self.size_controls(ui, document, out);
             ui.separator();
             attributes(ui, document, out);
+            clear_button(ui, out);
+            ui.separator();
+            self.color_controls(ui, model, document, out);
+            ui.separator();
+            self.paragraph_controls(ui, document, out);
         });
     }
 
@@ -104,7 +115,15 @@ impl View {
     }
 }
 
-/// Negrita, cursiva y subrayado: marcados cuando el texto en el cursor los tiene.
+fn clear_button(ui: &mut egui::Ui, out: &mut Commands) {
+    let help = "Borrar el formato (Ctrl+Mayús+M)";
+    let button = icons::button(ui, false, 26.0, help, icons::clear);
+    if button.on_hover_text(help).clicked() {
+        out.push(Command::ClearFormat);
+    }
+}
+
+/// Negrita, cursiva, subrayado y los demás: marcados cuando el texto en el cursor los tiene.
 fn attributes(ui: &mut egui::Ui, document: &OpenDocument, out: &mut Commands) {
     let size = egui::TextStyle::Button.resolve(ui.style()).size;
     let letter = |text: &str, attribute| {
@@ -115,13 +134,18 @@ fn attributes(ui: &mut egui::Ui, document: &OpenDocument, out: &mut Commands) {
         ("N", Attribute::Bold, "Negrita (Ctrl+B)"),
         ("C", Attribute::Italic, "Cursiva (Ctrl+I)"),
         ("S", Attribute::Underline, "Subrayado (Ctrl+U)"),
+        ("ab", Attribute::Strike, "Tachado (Ctrl+Mayús+T)"),
+        ("x²", Attribute::Super, "Superíndice (Ctrl+Mayús+P)"),
+        ("x₂", Attribute::Sub, "Subíndice (Ctrl+Mayús+B)"),
     ] {
         let mut label = letter(text, attribute);
-        if attribute == Attribute::Underline {
-            label = label.underline();
+        match attribute {
+            Attribute::Underline => label = label.underline(),
+            Attribute::Strike => label = label.strikethrough(),
+            _ => {}
         }
         let on = document.editor.is_on(attribute);
-        let button = Button::selectable(on, label).min_size(vec2(28.0, 0.0));
+        let button = Button::selectable(on, label).min_size(vec2(26.0, 0.0));
         if ui.add(button).on_hover_text(help).clicked() {
             out.push(Command::Toggle(attribute));
         }

@@ -1,6 +1,8 @@
 //! Preferencias que se recuerdan entre sesiones.
 
+use super::color::Color;
 use super::document::{MAX_ZOOM, MIN_ZOOM};
+use super::spelling::{Language, Spelling};
 use super::themes::ThemeChoice;
 
 /// Cuántos documentos se ofrecen para volver a abrir.
@@ -10,6 +12,12 @@ const RECENT: usize = 12;
 pub struct Preferences {
     pub theme: ThemeChoice,
     pub zoom: f32,
+    /// Últimos colores elegidos para la letra y para resaltar.
+    pub ink: Color,
+    pub highlight: Color,
+    pub spelling: Spelling,
+    /// Guardar solos los documentos que ya tienen un archivo.
+    pub autosave: bool,
     /// Ubicación de los últimos documentos, del más nuevo al más viejo.
     pub recent: Vec<String>,
 }
@@ -17,12 +25,29 @@ pub struct Preferences {
 impl Preferences {
     /// Las lee con `get`, que devuelve el valor guardado con cada nombre.
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
+        let color = |key: &str, common| {
+            let saved = get(key).and_then(|c| Color::parse(&c));
+            saved.unwrap_or(common)
+        };
         Self {
             theme: ThemeChoice::from_id(get("tema").as_deref().unwrap_or_default()),
             zoom: get("zoom")
                 .and_then(|z| z.parse().ok())
                 .filter(|z| (MIN_ZOOM..=MAX_ZOOM).contains(z))
                 .unwrap_or(1.0),
+            ink: color("color", Color([192, 0, 0])),
+            highlight: color("resaltado", Color([255, 255, 0])),
+            spelling: Spelling {
+                on: get("corrector").is_none_or(|on| on != "false"),
+                language: get("idioma")
+                    .and_then(|l| Language::new(&l))
+                    .unwrap_or_else(Language::of_system),
+                words: get("palabras")
+                    .and_then(|text| serde_json::from_str(&text).ok())
+                    .unwrap_or_default(),
+                ignored: Default::default(),
+            },
+            autosave: get("guardado_automatico").is_some_and(|on| on == "true"),
             recent: get("recientes")
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or_default(),
@@ -33,6 +58,15 @@ impl Preferences {
     pub fn store(&self, mut set: impl FnMut(&str, String)) {
         set("tema", self.theme.id().into());
         set("zoom", self.zoom.to_string());
+        set("color", self.ink.to_string());
+        set("resaltado", self.highlight.to_string());
+        set("guardado_automatico", self.autosave.to_string());
+        set("corrector", self.spelling.on.to_string());
+        set("idioma", self.spelling.language.code().into());
+        set(
+            "palabras",
+            serde_json::to_string(&self.spelling.words).unwrap_or_default(),
+        );
         set(
             "recientes",
             serde_json::to_string(&self.recent).unwrap_or_default(),
@@ -64,6 +98,11 @@ mod tests {
         assert_eq!((original.zoom, original.theme), (1.0, ThemeChoice::System));
         original.theme = ThemeChoice::from_id("nord");
         original.zoom = 1.5;
+        original.ink = Color([1, 2, 3]);
+        original.spelling.on = false;
+        original.autosave = true;
+        original.spelling.language = Language::new("fr-FR").unwrap();
+        original.spelling.words.insert("ñandubay".into());
         for i in 0..20 {
             original.remember(format!("C:\\Año {i}.odt"));
         }

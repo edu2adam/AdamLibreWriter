@@ -2,29 +2,55 @@
 
 Procesador de texto escrito en Rust, inspirado en LibreOffice Writer y con la interfaz de AdamPDFreader.
 
-## Qué hace (versión 0.2.1)
+## Qué hace (versión 0.2.8)
 
-- Escribir en hojas A4, con negrita, cursiva y subrayado.
+- Escribir con negrita, cursiva, subrayado, tachado, superíndice y subíndice.
+- Color de letra y resaltado: de una paleta o uno propio. El botón vuelve a aplicar el último elegido.
+- Párrafos alineados a la izquierda, al centro, a la derecha o justificados, con interlineado, espacio antes y después, y sangrías (izquierda, derecha y del primer renglón).
+- Listas con viñetas y numeradas, de hasta nueve niveles: 1. 1) a) A. I. y 1.1. Se puede seguir la numeración después de otro párrafo o empezar en cualquier número.
+- Estilos: texto normal, título principal, subtítulo y cuatro niveles de títulos, los mismos de LibreOffice. Borrar el formato vuelve al aspecto de cada estilo.
+- Hoja A4, Carta, Oficio, A3, A5, B5 o de cualquier medida, vertical u horizontal, con los márgenes que se elijan.
+- Encabezado y pie, que se escriben en su lugar, con número de página y total. La primera hoja puede ir sin ellos. Salto de página.
+- Imágenes PNG, JPG, GIF, BMP y WebP: desde el menú Insertar, arrastrando el archivo a la ventana o con Ctrl+V. El tamaño se cambia arrastrando sus bordes o escribiendo las medidas.
+- Tablas: se eligen las filas y columnas en una grilla, y después se agregan o se quitan. El ancho de cada columna se cambia arrastrando su borde. Con o sin bordes.
+- Buscar y reemplazar, distinguiendo o no mayúsculas y acentos, o solo palabras completas.
+- Corrector ortográfico en español (Argentina, España y México), inglés, portugués y francés. El idioma se elige para cada documento y se guarda con él. Marca las palabras mal escritas y sugiere otras.
 - Tipo de letra: todas las tipografías instaladas, con búsqueda por nombre. Si a una le falta la negrita o la cursiva, se imita.
 - Tamaño de letra de 2 a 400 puntos, también con decimales: se elige de la lista, se escribe o se cambia de a un paso.
 - Guardar y abrir documentos **.odt** (OpenDocument), el formato de LibreOffice Writer. También los abren Word y Google Docs.
+- Abrir y guardar documentos **.docx** de Word. *Guardar como…* pasa de un formato al otro.
 - Guardar como **PDF**, con las mismas páginas y renglones que se ven en la pantalla. El texto se puede buscar y copiar.
+- Imprimir todo o algunas hojas, con copias y de los dos lados. En Windows, con las opciones propias de cada impresora; en Linux y Mac, con CUPS.
+- Guardado automático: siempre hay una copia para recuperar lo que no se guardó si el programa o la computadora se cierran de golpe. Desde el menú de *Guardar* también se puede elegir que los documentos se guarden solos en su archivo.
 - Deshacer y rehacer, copiar y pegar, varias pestañas, documentos recientes, zoom y los 35 temas de AdamPDFreader.
 - Avisa antes de cerrar con cambios sin guardar, y no pisa un archivo que otro programa modificó.
 
 Si un documento usa una tipografía que no está instalada, se muestra con la más parecida (Arial por Liberation Sans, por ejemplo) y se conserva el nombre al guardar.
 
-Si se abre un .odt con cosas que el programa todavía no maneja (imágenes, tablas, colores…), muestra el texto, avisa qué falta y al guardar pide otro nombre, para no arruinar el original.
+Si se abre un documento con cosas que el programa todavía no maneja (notas, celdas unidas, cuadros de texto…), muestra el texto, avisa qué falta y al guardar pide otro nombre, para no arruinar el original.
 
 ### Atajos
 
 | Tecla | Acción |
 |---|---|
 | Ctrl+B / Ctrl+I / Ctrl+U | Negrita / cursiva / subrayado |
+| Ctrl+Mayús+T | Tachado |
+| Ctrl+Mayús+P / Ctrl+Mayús+B | Superíndice / subíndice |
+| Ctrl+L / Ctrl+E / Ctrl+R / Ctrl+J | Izquierda / centro / derecha / justificado |
+| Ctrl+Mayús+N / Ctrl+Mayús+1 a 4 | Texto normal / título de ese nivel |
+| Ctrl+Mayús+L / Ctrl+Mayús+U | Lista con viñetas / numerada |
+| Tab / Mayús+Tab | En una lista, al principio del renglón: bajar o subir de nivel. En una tabla: celda siguiente o anterior; en la última, agrega una fila |
+| Ctrl+Mayús+M | Borrar el formato |
+| Ctrl+Entrar | Salto de página |
+| Ctrl+F / Ctrl+H | Buscar / buscar y reemplazar |
+| F3 / Mayús+F3 | La que sigue / la anterior |
+| F7 | Corregir la ortografía |
+| Esc | Cerrar la búsqueda o el corrector. Del encabezado o el pie, volver al texto |
 | Ctrl+Mayús+. / Ctrl+Mayús+, | Agrandar / achicar la letra |
 | Ctrl+N / Ctrl+O | Documento nuevo / abrir |
 | Ctrl+S / Ctrl+Mayús+S | Guardar / guardar como |
 | Ctrl+Mayús+E | Guardar como PDF |
+| Ctrl+P | Imprimir |
 | Ctrl+Z / Ctrl+Y | Deshacer / rehacer |
 | Ctrl+X / Ctrl+C / Ctrl+V / Ctrl+A | Cortar / copiar / pegar / seleccionar todo |
 | Mayús+Entrar | Renglón nuevo en el mismo párrafo |
@@ -48,8 +74,8 @@ En cada push, `.github/workflows/compilar.yml` prueba y compila el programa para
 Para publicar una versión se sube su etiqueta, con el mismo número que `Cargo.toml`:
 
 ```
-git tag v0.2.1
-git push origin v0.2.1
+git tag v0.2.8
+git push origin v0.2.8
 ```
 
 GitHub espera a que termine la compilación de ese commit y crea el *Release* con los programas. Si algo falla, no publica nada. La versión de Mac es la excepción: si falla, se publican las demás.
@@ -62,13 +88,17 @@ Modelo-Vista-Controlador, igual que AdamPDFreader:
 
 | Carpeta | Qué tiene |
 |---|---|
-| `src/model` | El texto y su formato (`text`), la edición (`editor`, `history`), las páginas (`layout`), las tipografías (`fonts`), los formatos de archivo (`odt`, `pdf`), los temas y las preferencias. No sabe cómo se dibuja |
+| `src/model` | El texto y su formato (`text`, `format`, `color`, `list`, `role`), la hoja (`page`), la edición (`editor`, `history`), las páginas (`layout`), las tipografías (`fonts`), las imágenes (`picture`) y tablas (`table`), la búsqueda (`search`), el corrector (`spelling`), los formatos de archivo (`odt`, `docx`, `pdf`, y lo que comparten los lectores en `import`), las hojas para imprimir (`drawing`, `printing`), las copias de recuperación (`recovery`), los temas y las preferencias. No sabe cómo se dibuja |
 | `src/view` | La barra, las pestañas, las hojas y los diálogos. Lee el modelo, nunca lo cambia, y junta órdenes |
-| `src/controller` | Ejecuta esas órdenes (`command`) y las del teclado (`keyboard`) |
-| `src/platform` | La ventana y los diálogos de archivos del sistema |
+| `src/controller` | Ejecuta esas órdenes (`command`) y las del teclado (`keyboard`). Los archivos van en `files`, buscar y corregir en `review`, el guardado automático en `autosave` e imprimir en `print` |
+| `src/platform` | La ventana, los diálogos de archivos del sistema y las impresoras (`print`) |
 
 Para agregar una función: se suma una orden en `controller/command.rs`, se ejecuta en `App::execute` (o en `edit`, si solo cambia el texto) y se emite desde la vista o el teclado.
 
 ## Tipografía
 
 Los documentos nuevos usan Liberation Serif, que va incluida en el programa, con licencia SIL Open Font 1.1 (`assets/fuentes/LICENCIA.txt`).
+
+## Diccionarios
+
+Los del corrector también van incluidos (`assets/diccionarios`), cada uno con su licencia libre. Para sumar otro idioma, *Revisar → Agregar otro idioma…* acepta cualquier diccionario Hunspell: un archivo `.dic` con su `.aff` al lado, como los que usan LibreOffice y Firefox.

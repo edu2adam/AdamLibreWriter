@@ -248,12 +248,14 @@ pub const THICKENING: f32 = 0.03;
 /// Medidas en relación al tamaño de la letra.
 #[derive(Clone, Copy, Debug)]
 pub struct Metrics {
-    /// De la línea de base hacia arriba.
+    /// De la línea de base hacia arriba, con el espacio que la separa del renglón anterior.
     pub ascent: f32,
-    /// De la línea de base hasta el renglón siguiente.
+    /// De la línea de base hacia abajo.
     pub descent: f32,
     /// Distancia del subrayado (su centro) a la línea de base, hacia abajo, y su grosor.
     pub underline: (f32, f32),
+    /// Lo mismo del tachado, pero hacia arriba.
+    pub strike: (f32, f32),
 }
 
 const BUNDLED: [&[u8]; 4] = [
@@ -335,6 +337,12 @@ pub fn underline(style: Style) -> (f32, f32) {
     (offset * size, thickness * size)
 }
 
+/// A qué altura sobre la línea de base va el tachado (su centro) y su grosor, en puntos.
+pub fn strike(style: Style) -> (f32, f32) {
+    let (height, thickness) = face(style).metrics.strike;
+    (height * style.points(), thickness * style.points())
+}
+
 impl Face {
     fn new(
         key: String,
@@ -347,11 +355,13 @@ impl Face {
         let units = f32::from(parsed.units_per_em());
         let scale = |v: i16| f32::from(v) / units;
         let line = parsed.underline_metrics().filter(|l| l.thickness > 0);
+        let strike = parsed.strikeout_metrics().filter(|l| l.thickness > 0);
         let gap = scale(parsed.line_gap()).max(0.0);
         let metrics = Metrics {
-            ascent: scale(parsed.ascender()),
-            descent: gap - scale(parsed.descender()),
+            ascent: scale(parsed.ascender()) + gap,
+            descent: -scale(parsed.descender()),
             underline: line.map_or((0.1, 0.05), |l| (-scale(l.position), scale(l.thickness))),
+            strike: strike.map_or((0.26, 0.05), |l| (scale(l.position), scale(l.thickness))),
         };
         let names = parsed.names().into_iter();
         let mut postscript = names.filter(|n| n.name_id == ttf_parser::name_id::POST_SCRIPT_NAME);
