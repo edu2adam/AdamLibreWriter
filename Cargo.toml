@@ -1,0 +1,59 @@
+[package]
+name = "adam-libre-writer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Procesador de texto multiplataforma escrito en Rust"
+publish = false
+default-run = "AdamLibreWriter"
+
+[lib]
+name = "adam_libre_writer"
+
+[[bin]]
+name = "AdamLibreWriter"
+path = "src/main.rs"
+
+[dependencies]
+# Incluye los íconos de los botones; sin esto dependen de las tipografías del sistema.
+eframe = { version = "0.38.1", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "links",
+    "persistence",
+    "system_fonts",
+    "wayland",
+    "wgpu",
+    "x11",
+] }
+egui = { version = "0.38.1", default-features = false, features = ["monochrome_emoji_fonts"] }
+env_logger = { version = "0.11", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+log = "0.4"
+# Escribir el PDF, y dejar en él solo las letras que se usan.
+pdf-writer = "0.16"
+subsetter = "0.2"
+miniz_oxide = "0.8"
+# Leer y escribir el .odt, que es un .zip con archivos XML.
+quick-xml = "0.41"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+rfd = "0.18"
+serde_json = "1"
+harfrust = "0.15"
+ttf-parser = "0.25"
+unicode-linebreak = "0.1"
+unicode-normalization = "0.1"
+unicode-segmentation = "1"
+
+[build-dependencies]
+serde_json = "1"
+winresource = "0.1"
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

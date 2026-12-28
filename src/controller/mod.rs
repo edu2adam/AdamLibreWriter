@@ -1,0 +1,319 @@
+//! Controlador: recibe lo que hizo el usuario y cambia el modelo.
+//!
+//! En cada cuadro ([`App::ui`]) pasa siempre lo mismo:
+//!
+//! 1. se atienden los avisos de la ventana: archivos soltados y pedidos de cerrarla;
+//! 2. el teclado ([`keyboard`]) genera órdenes y se ejecutan;
+//! 3. la vista dibuja el modelo, sin cambiarlo, y junta las órdenes de los botones;
+//! 4. esas órdenes se ejecutan ([`App::execute`]) y se ven en el cuadro siguiente.
+
+mod command;
+mod files;
+mod keyboard;
+
+use crate::model::document::{MAX_ZOOM, MIN_ZOOM, OpenDocument};
+use crate::model::editor::{Editor, Motion};
+use crate::model::layout::Layout;
+use crate::model::preferences::Preferences;
+use crate::model::text::Text;
+use crate::model::{Leave, Model};
+use crate::platform;
+use crate::view::{Follow, View};
+pub use command::{Command, Commands};
+use eframe::egui;
+use std::path::PathBuf;
+
+/// Escalones de los botones de zoom.
+const ZOOMS: [f32; 12] = [
+    0.25, 0.5, 0.75, 0.9, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0, 4.0, MAX_ZOOM,
+];
+
+pub struct App {
+    model: Model,
+    view: View,
+    /// Lo último que se copió, para pegarlo con su formato.
+    copied: Option<(String, Text)>,
+    /// Cuántos documentos nuevos se crearon.
+    untitled: usize,
+    /// El usuario ya decidió qué hacer con los cambios: se puede cerrar.
+    allow_close: bool,
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext<'_>, initial: Vec<PathBuf>) -> Self {
+        let preferences = Preferences::load(|key| cc.storage.and_then(|s| s.get_string(key)));
+        Self::start(&cc.egui_ctx, preferences, initial)
+    }
+
+    fn start(ctx: &egui::Context, preferences: Preferences, initial: Vec<PathBuf>) -> Self {
+        // Ctrl +/- se usa para el zoom del documento, no de la interfaz.
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        View::set_style(ctx);
+        View::set_theme(ctx, preferences.theme);
+        let mut app = Self {
+            model: Model::new(preferences),
+            view: View::default(),
+            copied: None,
+            untitled: 0,
+            allow_close: false,
+        };
+        app.new_document(ctx);
+        for path in initial {
+            app.open_path(ctx, &path);
+        }
+        app
+    }
+
+    fn handle_window(&mut self, ctx: &egui::Context) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            let files = i.raw.dropped_files.iter();
+            files.map(|f| f.path().to_owned()).collect()
+        });
+        for path in dropped {
+            self.open_path(ctx, &path);
+        }
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.model.tabs.iter().any(OpenDocument::is_modified)
+            && !self.allow_close
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.close_app(ctx);
+        }
+        let now = ctx.input(|i| i.time);
+        if self.model.notice.as_ref().is_some_and(|(_, t)| now >= *t) {
+            self.model.notice = None;
+        }
+    }
+
+    fn notify(&mut self, ctx: &egui::Context, text: impl Into<String>) {
+        self.model.notice = Some((text.into(), ctx.input(|i| i.time) + 3.5));
+    }
+
+    // --- Órdenes ---------------------------------------------------------------------------
+
+    fn execute_all(&mut self, ctx: &egui::Context, commands: Commands) {
+        for command in commands {
+            self.execute(ctx, command);
+        }
+    }
+
+    fn execute(&mut self, ctx: &egui::Context, command: Command) {
+        match command {
+            Command::New => self.new_document(ctx),
+            Command::PickFile => {
+                for path in platform::pick_files() {
+                    self.open_path(ctx, &path);
+                }
+            }
+            Command::OpenRecent(location) => self.open_path(ctx, &PathBuf::from(location)),
+            Command::ForgetRecent => self.model.preferences.recent.clear(),
+            Command::ActivateTab(index) => {
+                self.model.tabs.activate(index);
+                self.update_title(ctx);
+            }
+            Command::NextTab(forward) => {
+                self.model.tabs.step(forward);
+                self.update_title(ctx);
+            }
+            Command::CloseTab(index) => self.close_tab(ctx, index),
+            Command::Save => {
+                self.save(ctx, false);
+            }
+            Command::SaveAs => {
+                self.save(ctx, true);
+            }
+            Command::ExportPdf => self.export_pdf(ctx),
+            Command::LeaveSaving => {
+                if self.save(ctx, false) {
+                    self.leave(ctx);
+                }
+            }
+            Command::LeaveDiscarding => {
+                if let Some(document) = self.model.tabs.current_mut() {
+                    document.abandoned = true;
+                }
+                self.leave(ctx);
+            }
+            Command::CancelLeaving => self.cancel_leaving(),
+            Command::AskPaste => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+            Command::Compose(text) => self.model.composing = text,
+            Command::ShowPage(page) => self.view.follow(Follow::Page(page)),
+            Command::SetZoom(zoom) => {
+                self.model.preferences.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+            }
+            Command::ZoomStep(closer) => {
+                let zoom = self.model.preferences.zoom;
+                let next = if closer {
+                    ZOOMS.into_iter().find(|z| *z > zoom + 0.001)
+                } else {
+                    ZOOMS.into_iter().rev().find(|z| *z < zoom - 0.001)
+                };
+                self.model.preferences.zoom = next.unwrap_or(zoom);
+            }
+            Command::ZoomToWidth => {
+                let zoom = self.view.zoom_to_width();
+                self.model.preferences.zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+            }
+            Command::SetTheme(theme) => {
+                self.model.preferences.theme = theme;
+                View::set_theme(ctx, theme);
+            }
+            Command::ToggleFullscreen => {
+                let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+            }
+            Command::ShowAbout(show) => self.model.show_about = show,
+            Command::DismissError => self.model.error = None,
+            command => {
+                if let Some(document) = self.model.tabs.current_mut() {
+                    let screen = self.view.height() / self.model.preferences.zoom;
+                    edit(ctx, &mut document.editor, &mut self.copied, screen, command);
+                    self.view.follow(Follow::Caret);
+                }
+            }
+        }
+    }
+
+    // --- Cerrar ----------------------------------------------------------------------------
+
+    /// Cierra una pestaña, preguntando antes si tiene cambios sin guardar.
+    fn close_tab(&mut self, ctx: &egui::Context, index: usize) {
+        let Some(document) = self.model.tabs.iter().nth(index) else {
+            return;
+        };
+        if document.is_modified() && !document.abandoned {
+            self.model.leaving = Some(Leave::Tab(document.id()));
+            self.model.tabs.activate(index);
+        } else {
+            self.model.tabs.close(index);
+        }
+        self.update_title(ctx);
+    }
+
+    /// Cierra el programa, preguntando por cada documento con cambios sin guardar.
+    fn close_app(&mut self, ctx: &egui::Context) {
+        let pending = |d: &OpenDocument| d.is_modified() && !d.abandoned;
+        let next = self.model.tabs.iter().position(pending);
+        if let Some(i) = next {
+            self.model.tabs.activate(i);
+            self.model.leaving = Some(Leave::App);
+            self.update_title(ctx);
+        } else {
+            self.allow_close = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// Sigue con lo que había quedado en suspenso, ya decidido qué hacer con los cambios.
+    fn leave(&mut self, ctx: &egui::Context) {
+        match self.model.leaving.take() {
+            Some(Leave::App) => self.close_app(ctx),
+            Some(Leave::Tab(id)) => {
+                if let Some(i) = self.model.tabs.position(id) {
+                    self.model.tabs.close(i);
+                    self.update_title(ctx);
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn cancel_leaving(&mut self) {
+        self.model.leaving = None;
+        // Los que se había elegido no guardar vuelven a contar.
+        for document in self.model.tabs.iter_mut() {
+            document.abandoned = false;
+        }
+    }
+
+    fn draw(&mut self, ui: &mut egui::Ui, out: &mut Commands) {
+        self.view.bars(ui, &self.model, out);
+        self.view.center(ui, &self.model, out);
+        self.view.dialogs(ui.ctx(), &self.model, out);
+        self.view.notice(ui.ctx(), &self.model);
+    }
+}
+
+/// Las órdenes que solo tocan el texto o el cursor.
+fn edit(
+    ctx: &egui::Context,
+    editor: &mut Editor,
+    copied: &mut Option<(String, Text)>,
+    screen: f32,
+    command: Command,
+) {
+    let mut copy = |editor: &Editor| {
+        let text = editor.selected();
+        let plain = text.to_plain();
+        ctx.copy_text(plain.clone());
+        *copied = Some((plain, text));
+    };
+    match command {
+        Command::Insert(text) => editor.insert(&text),
+        Command::Paste(text) => {
+            // El portapapeles de Windows usa otro fin de renglón.
+            let text = text.replace("\r\n", "\n");
+            match copied {
+                Some((plain, rich)) if *plain == text => editor.paste(rich.clone()),
+                _ => editor.paste_plain(&text),
+            }
+        }
+        Command::Copy if editor.has_selection() => copy(editor),
+        Command::Cut if editor.has_selection() => {
+            copy(editor);
+            editor.erase(Motion::Right);
+        }
+        Command::NewParagraph => editor.new_paragraph(),
+        Command::LineBreak => editor.line_break(),
+        Command::Erase(motion) => editor.erase(motion),
+        Command::EraseAround(before, after) => {
+            for _ in 0..before {
+                editor.erase(Motion::Left);
+            }
+            for _ in 0..after {
+                editor.erase(Motion::Right);
+            }
+        }
+        Command::Toggle(attribute) => editor.toggle(attribute),
+        Command::Undo => editor.undo(),
+        Command::Redo => editor.redo(),
+        Command::Move(motion, select) => editor.move_cursor(motion, select),
+        Command::MoveScreen(down, select) => {
+            // Un renglón de cada pantalla queda a la vista, para no perderse.
+            let lines = Layout::lines_in(screen).saturating_sub(1).max(1) as isize;
+            editor.move_cursor(Motion::Lines(if down { lines } else { -lines }), select);
+        }
+        Command::Place(position, select) => editor.place(position, select),
+        Command::SelectWord(position) => editor.select_word(position),
+        Command::SelectParagraph(position) => editor.select_paragraph(position),
+        Command::SelectAll => editor.select_all(),
+        _ => {}
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.handle_window(&ctx);
+
+        let keyboard = self.keyboard(&ctx);
+        self.execute_all(&ctx, keyboard);
+
+        let mut commands = Commands::default();
+        self.draw(ui, &mut commands);
+        if !commands.is_empty() {
+            self.execute_all(&ctx, commands);
+            ctx.request_repaint();
+        }
+    }
+
+    /// Preferencias que se recuerdan entre sesiones.
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.model
+            .preferences
+            .store(|key, value| storage.set_string(key, value));
+    }
+}
+
+#[cfg(test)]
+mod tests;

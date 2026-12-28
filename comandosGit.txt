@@ -1,0 +1,9 @@
+cd "E:\Proyectos\AdamLibreWriter"
+
+git status
+git add .
+git commit -m "Primer Commit"
+git push origin main
+git tag v0.10.0
+git push origin v0.1.0
+
