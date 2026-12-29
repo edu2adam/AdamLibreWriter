@@ -54,8 +54,8 @@ pub(super) struct Definition {
     pub page_break: Option<bool>,
     /// Hoja que empieza a usar.
     pub master: Option<String>,
-    /// Tiene tabulaciones propias.
-    pub tabs: bool,
+    /// Tabulaciones propias, medidas desde donde diga el archivo.
+    pub stops: Option<Vec<Stop>>,
     /// Ancho de una tabla o de una columna.
     pub width: Option<Length>,
     /// Ancho de una columna en proporción a las otras de su tabla.
@@ -115,6 +115,7 @@ impl Definition {
             left: self.left.unwrap_or(common.left),
             right: self.right.unwrap_or(common.right),
             first: self.first.unwrap_or(common.first),
+            stops: Stops::new(self.stops.iter().flatten().copied()),
         }
     }
 }
@@ -142,7 +143,9 @@ pub(super) fn merge(result: &mut Definition, base: &Definition) {
     result.role = result.role.or(base.role);
     result.page_break = result.page_break.or(base.page_break);
     result.master = result.master.take().or_else(|| base.master.clone());
-    result.tabs |= base.tabs;
+    if result.stops.is_none() {
+        result.stops.clone_from(&base.stops);
+    }
     result.width = result.width.or(base.width);
     result.relative = result.relative.or(base.relative);
     result.borders = result.borders.or(base.borders);
@@ -302,6 +305,30 @@ pub(super) fn define_paragraph(style: &mut Definition, e: &BytesStart) {
             _ => {}
         }
     }
+}
+
+/// Una tabulación, y si es igual a las de este programa.
+pub(super) fn read_stop(e: &BytesStart) -> Option<(Stop, bool)> {
+    let at = attribute(e, "style:position").and_then(|p| Length::parse(&p))?;
+    let char = |name| attribute(e, name).and_then(|c| c.chars().next());
+    let (kind, common) = match attribute(e, "style:type").as_deref() {
+        Some("center") => (Kind::Center, true),
+        Some("right") => (Kind::Right, true),
+        Some("char") => {
+            let point = char("style:char").is_none_or(|c| matches!(c, ',' | '.'));
+            (Kind::Decimal, point)
+        }
+        _ => (Kind::Left, true),
+    };
+    let style = attribute(e, "style:leader-style").unwrap_or_default();
+    let (leader, same) = match (style.as_str(), char("style:leader-text")) {
+        ("none", _) | ("", None | Some(' ')) => (Leader::None, true),
+        (_, Some('.' | '·')) | ("dotted", None) => (Leader::Dots, true),
+        (_, Some('-')) | ("dash", None) => (Leader::Dashes, true),
+        (_, Some('_')) | ("solid", None) => (Leader::Line, true),
+        _ => (Leader::Dots, false),
+    };
+    Some((Stop { at, kind, leader }, common && same))
 }
 
 /// Lo que dice de una tabla, de una de sus columnas o de una de sus celdas.

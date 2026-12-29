@@ -7,6 +7,8 @@ use super::themes::ThemeChoice;
 
 /// Cuántos documentos se ofrecen para volver a abrir.
 const RECENT: usize = 12;
+/// Y cuántos símbolos.
+const SYMBOLS: usize = 16;
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Preferences {
@@ -18,6 +20,12 @@ pub struct Preferences {
     pub spelling: Spelling,
     /// Guardar solos los documentos que ya tienen un archivo.
     pub autosave: bool,
+    /// Mostrar las reglas.
+    pub ruler: bool,
+    /// Mostrar los espacios, las tabulaciones y los saltos.
+    pub marks: bool,
+    /// Los últimos símbolos insertados, del más nuevo al más viejo.
+    pub symbols: Vec<char>,
     /// Ubicación de los últimos documentos, del más nuevo al más viejo.
     pub recent: Vec<String>,
 }
@@ -48,6 +56,9 @@ impl Preferences {
                 ignored: Default::default(),
             },
             autosave: get("guardado_automatico").is_some_and(|on| on == "true"),
+            ruler: get("regla").is_none_or(|on| on != "false"),
+            marks: get("marcas").is_some_and(|on| on == "true"),
+            symbols: get("simbolos").map_or_else(Vec::new, |text| text.chars().collect()),
             recent: get("recientes")
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or_default(),
@@ -61,6 +72,9 @@ impl Preferences {
         set("color", self.ink.to_string());
         set("resaltado", self.highlight.to_string());
         set("guardado_automatico", self.autosave.to_string());
+        set("regla", self.ruler.to_string());
+        set("marcas", self.marks.to_string());
+        set("simbolos", self.symbols.iter().collect());
         set("corrector", self.spelling.on.to_string());
         set("idioma", self.spelling.language.code().into());
         set(
@@ -71,6 +85,13 @@ impl Preferences {
             "recientes",
             serde_json::to_string(&self.recent).unwrap_or_default(),
         );
+    }
+
+    /// Pone un símbolo primero entre los últimos usados.
+    pub fn remember_symbol(&mut self, ch: char) {
+        self.symbols.retain(|c| *c != ch);
+        self.symbols.insert(0, ch);
+        self.symbols.truncate(SYMBOLS);
     }
 
     /// Pone un documento primero en la lista de recientes.
@@ -101,6 +122,12 @@ mod tests {
         original.ink = Color([1, 2, 3]);
         original.spelling.on = false;
         original.autosave = true;
+        original.ruler = false;
+        original.marks = true;
+        for ch in "€→\u{a0}€".chars() {
+            original.remember_symbol(ch);
+        }
+        assert_eq!(original.symbols, ['€', '\u{a0}', '→']);
         original.spelling.language = Language::new("fr-FR").unwrap();
         original.spelling.words.insert("ñandubay".into());
         for i in 0..20 {

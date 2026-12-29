@@ -15,14 +15,18 @@ mod pictures;
 mod print_dialog;
 mod review_bar;
 mod role_menu;
+mod ruler;
 mod sheet_menu;
 mod status_bar;
+mod symbol_panel;
 mod tab_bar;
 mod theme;
 mod toolbar;
 
 use crate::controller::{Command, Commands};
 use crate::model::Model;
+use crate::model::document::OpenDocument;
+use crate::model::stops::{Kind, Stop};
 use crate::model::text::Position;
 use crate::model::themes::ThemeChoice;
 use eframe::egui::{self, Button, vec2};
@@ -62,6 +66,10 @@ pub struct View {
     /// Se está escribiendo en la barra de buscar, y hay que pasar a hacerlo.
     typing_search: bool,
     focus_search: bool,
+    /// Lo mismo en el panel de los símbolos, y lo que se busca en él.
+    typing_symbol: bool,
+    focus_symbols: bool,
+    symbol_filter: String,
     /// Lo que se está arrastrando con el puntero.
     drag: Option<page::Drag>,
     /// Se apretó el botón sobre una imagen: arrastrar no selecciona texto.
@@ -72,6 +80,15 @@ pub struct View {
     typed: Option<(egui::Id, u64, Position)>,
     /// Conservar la proporción al escribir el tamaño de una imagen.
     free_picture: bool,
+    /// Lo que se está arrastrando en una regla, y en cuál de las hojas a la vista.
+    grip: Option<ruler::Grip>,
+    grip_sheet: usize,
+    /// La clase de tabulación que se agrega.
+    stop_kind: Kind,
+    /// Sobre cuál se abrió el menú.
+    clicked_stop: Option<Stop>,
+    #[cfg(test)]
+    ruler_top: f32,
 }
 
 impl View {
@@ -98,7 +115,7 @@ impl View {
 
     /// Se está escribiendo en alguna barra, y no en el documento.
     pub fn is_typing(&self) -> bool {
-        self.is_typing_size() || self.typing_search
+        self.is_typing_size() || self.typing_search || self.typing_symbol
     }
 
     /// Pasa a escribir en la barra de buscar.
@@ -124,11 +141,12 @@ impl View {
         let Some(document) = model.tabs.current() else {
             self.size_input = None;
             self.typing_search = false;
+            self.typing_symbol = false;
             return;
         };
         egui::Panel::top("format")
             .frame(bar)
-            .show(ui, |ui| self.format_bar(ui, model, document, out));
+            .show(ui, |ui| self.format_bar(ui, model, document, narrow, out));
         if model.tabs.len() > 1 {
             egui::Panel::top("tabs")
                 .frame(bar)
@@ -155,6 +173,21 @@ impl View {
                 .frame(bar)
                 .show(ui, |ui| self.object_bar(ui, document, out));
         }
+        if model.symbols {
+            // Con poco lugar al costado, va abajo.
+            let panel = if narrow {
+                egui::Panel::bottom("symbols").exact_size(260.0)
+            } else {
+                let margins = bar.inner_margin.sum().x;
+                egui::Panel::right("symbols").exact_size(symbol_panel::WIDTH + margins)
+            };
+            panel
+                .frame(bar)
+                .resizable(false)
+                .show(ui, |ui| self.symbol_panel(ui, model, document, out));
+        } else {
+            self.typing_symbol = false;
+        }
     }
 
     /// El centro de la ventana: las hojas o, sin documentos, la bienvenida.
@@ -163,9 +196,31 @@ impl View {
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(background))
             .show(ui, |ui| match model.tabs.current() {
-                Some(document) => self.pages(ui, model, document, out),
+                Some(document) => self.document(ui, model, document, out),
                 None => welcome(ui, model, out),
             });
+    }
+
+    /// Las hojas y, si se muestran, las reglas.
+    fn document(
+        &mut self,
+        ui: &mut egui::Ui,
+        model: &Model,
+        document: &OpenDocument,
+        out: &mut Commands,
+    ) {
+        if !model.preferences.ruler {
+            self.pages(ui, model, document, out);
+            return;
+        }
+        let area = ui.available_rect_before_wrap();
+        let mut inside = area;
+        inside.min += egui::Vec2::splat(ruler::THICKNESS);
+        let builder = egui::UiBuilder::new().max_rect(inside);
+        let placement = ui
+            .scope_builder(builder, |ui| self.pages(ui, model, document, out))
+            .inner;
+        self.rulers(ui, model, &document.editor, area, &placement, out);
     }
 }
 

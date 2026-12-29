@@ -60,8 +60,9 @@ pub enum Command {
     Insert(String),
     /// Lo que está en el portapapeles.
     Paste(String),
-    /// Pedirle el portapapeles al sistema: llega después como `Paste`.
-    AskPaste,
+    /// Pedirle el portapapeles al sistema: llega después como `Paste`. Con el formato que tenga
+    /// (`true`) o sin nada.
+    AskPaste(bool),
     NewParagraph,
     LineBreak,
     /// Borra lo seleccionado o hasta donde llevaría ese movimiento.
@@ -100,6 +101,9 @@ pub enum Command {
     Seal,
 
     // Imágenes y tablas
+    /// Abre o cierra el panel de los símbolos.
+    ToggleSymbols,
+    InsertSymbol(char),
     /// Pregunta qué imagen insertar.
     PickPicture,
     InsertPicture(Picture),
@@ -137,6 +141,12 @@ pub enum Command {
 
     Cut,
     Copy,
+    /// Toma el aspecto de lo seleccionado para dárselo a otro texto, o suelta el pincel. Con
+    /// `true`, queda en la mano hasta soltarlo.
+    PickBrush(bool),
+    DropBrush,
+    /// Le da a lo seleccionado el aspecto que lleva el pincel.
+    ApplyBrush,
     Undo,
     Redo,
 
@@ -155,6 +165,10 @@ pub enum Command {
     /// Acerca (`true`) o aleja un paso.
     ZoomStep(bool),
     ZoomToWidth,
+    SetRuler(bool),
+    ToggleRuler,
+    /// Muestra u oculta los espacios, las tabulaciones y los saltos.
+    ToggleMarks,
     SetTheme(ThemeChoice),
     ToggleFullscreen,
     ShowAbout(bool),

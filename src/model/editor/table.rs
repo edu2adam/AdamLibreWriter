@@ -140,6 +140,11 @@ impl Editor {
         self.cell(self.cursor().paragraph)
     }
 
+    /// Ancho del texto donde está el cursor.
+    pub fn text_width(&self) -> Length {
+        self.room().0
+    }
+
     /// Ancho y alto disponibles para una imagen, donde está el cursor.
     pub(super) fn room(&self) -> (Length, Length) {
         let page = &self.page;

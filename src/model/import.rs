@@ -159,6 +159,7 @@ pub mod tests {
     use crate::model::fonts::Family;
     use crate::model::format::Align;
     use crate::model::page::Page;
+    use crate::model::stops::{Kind, Leader, Stop, Stops};
     use crate::model::text::{Attribute, Position, Size, Style};
 
     fn cm(cm: f32) -> Length {
@@ -169,6 +170,13 @@ pub mod tests {
         let mut all = vec![Document::default(), letters().into(), mixed()];
         all.extend(lists());
         all
+    }
+
+    /// Una tabulación de cada clase.
+    fn stops() -> Stops {
+        let at = [0.5, 3.0, 7.25, 16.0].map(cm);
+        let stops = at.into_iter().zip(Kind::ALL).zip(Leader::ALL);
+        Stops::new(stops.map(|((at, kind), leader)| Stop { at, kind, leader }))
     }
 
     /// Letras y párrafos con todos los formatos.
@@ -240,6 +248,7 @@ pub mod tests {
         for (i, format) in formats.into_iter().enumerate() {
             text.set_format(i, format);
         }
+        text.edit(|i, p| p.format.stops = if i > 1 { stops() } else { p.format.stops });
         text
     }
 
@@ -286,6 +295,9 @@ pub mod tests {
             if i % 3 == 0 {
                 p.chars[0].style.bold = true;
                 p.chars[0].style.size = Size::from_points(20.0);
+            }
+            if i % 5 == 0 {
+                p.format.stops = stops();
             }
             if i % 4 == 0 && i > 0 {
                 p.format.left = Length::from_cm(0.5);

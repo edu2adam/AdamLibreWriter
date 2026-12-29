@@ -1,6 +1,6 @@
 [package]
 name = "adam-libre-writer"
-version = "0.2.92"
+version = "0.3.1"
 edition = "2024"
 rust-version = "1.95"
 description = "Procesador de texto multiplataforma escrito en Rust"
@@ -40,6 +40,11 @@ miniz_oxide = "0.8"
 quick-xml = "0.41"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 rfd = "0.18"
+# Pegar con formato: leer el portapapeles y entender el HTML de los demás programas.
+arboard = { version = "3.7", default-features = false }
+base64 = "0.23"
+cssparser = "0.38"
+scraper = { version = "0.29", default-features = false }
 serde_json = "1"
 # El corrector ortográfico, compatible con los diccionarios Hunspell.
 spellbook = "0.4"
@@ -55,6 +60,8 @@ unicode-segmentation = "1"
 
 # Imprimir en Windows. En los demás sistemas se usa CUPS.
 [target.'cfg(windows)'.dependencies]
+# El portapapeles entero: el estilo de lo que copia Word está fuera del pedazo copiado.
+clipboard-win = "5.4"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

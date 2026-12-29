@@ -1,6 +1,7 @@
 //! Barra de abajo: la página, si está guardado y el zoom.
 
-use super::View;
+use super::ruler::ruler_button;
+use super::{View, icons};
 use crate::controller::{Command, Commands};
 use crate::model::Model;
 use crate::model::document::OpenDocument;
@@ -20,6 +21,8 @@ impl View {
             // El zoom se dibuja de derecha a izquierda: el estado queda con lo que sobra.
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 self.zoom_controls(ui, model, out);
+                ruler_button(ui, model.preferences.ruler, out);
+                marks_button(ui, model.preferences.marks, out);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     let text = state(model, document);
                     let text = egui::RichText::new(text).weak();
@@ -73,8 +76,28 @@ impl View {
     }
 }
 
+/// El botón que muestra los espacios y los saltos.
+fn marks_button(ui: &mut egui::Ui, on: bool, out: &mut Commands) {
+    let help = if on {
+        "Ocultar los espacios, las tabulaciones y los saltos (Ctrl+F10)"
+    } else {
+        "Mostrar los espacios, las tabulaciones y los saltos (Ctrl+F10)"
+    };
+    let button = icons::button(ui, on, 30.0, help, icons::pilcrow);
+    if button.on_hover_text(help).clicked() {
+        out.push(Command::ToggleMarks);
+    }
+}
+
 /// Si está guardado, y si se lo podría recuperar.
 fn state(model: &Model, document: &OpenDocument) -> &'static str {
+    if let Some((_, keep)) = model.brush {
+        return if keep {
+            "Pincel: marcá los textos que tienen que quedar igual. Esc para soltarlo"
+        } else {
+            "Pincel: marcá el texto que tiene que quedar igual. Esc para soltarlo"
+        };
+    }
     match (document.is_modified(), document.path.is_some()) {
         (false, true) => "Guardado",
         (false, false) => "",

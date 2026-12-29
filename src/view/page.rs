@@ -2,16 +2,17 @@
 
 use super::letters::{INK, Letters};
 use super::pictures::Pictures;
-use super::{Follow, View, theme};
+use super::{Follow, View, icons, theme};
 use crate::controller::{Command, Commands};
 use crate::model::Model;
+use crate::model::color::Color;
 use crate::model::document::OpenDocument;
 use crate::model::editor::{Editor, TableChange};
 use crate::model::format::Length;
 use crate::model::layout::{Bar, Layout, Line, Point, rise};
 use crate::model::page::Part;
 use crate::model::spelling::Language;
-use crate::model::text::{Attribute, Position, Text};
+use crate::model::text::{Attribute, LINE_BREAK, Paragraph, Position, Style, Text};
 use eframe::egui::{
     self, Color32, CursorIcon, EventFilter, Id, Pos2, Rect, Sense, Vec2, pos2, vec2,
 };
@@ -32,7 +33,9 @@ const FOUND: Color32 = Color32::from_rgba_premultiplied(140, 105, 0, 140);
 /// Las palabras mal escritas.
 const MISTAKE: Color32 = Color32::from_rgb(220, 40, 40);
 /// Lo que rodea a una imagen seleccionada y al encabezado.
-const ACCENT: Color32 = Color32::from_rgb(70, 120, 200);
+pub(super) const ACCENT: Color32 = Color32::from_rgb(70, 120, 200);
+/// Los espacios y los saltos, cuando se los muestra.
+const MARK: Color32 = Color32::from_rgb(70, 130, 200);
 /// Medio lado de los cuadraditos que cambian el tamaño de una imagen.
 const HANDLE: f32 = 4.5;
 
@@ -62,17 +65,17 @@ pub(super) struct Shown {
 
 /// Pasa de lugares del documento a lugares de la pantalla y al revés.
 #[derive(Clone, Copy)]
-struct Placement {
+pub(super) struct Placement {
     /// Esquina de la primera hoja.
     origin: Pos2,
     /// Tamaño de cada una, en puntos del documento.
     sheet: Vec2,
-    scale: f32,
-    pages: usize,
+    pub scale: f32,
+    pub pages: usize,
 }
 
 impl Placement {
-    fn page(&self, page: usize) -> Rect {
+    pub fn page(&self, page: usize) -> Rect {
         let y = page as f32 * (self.sheet.y + GAP) * self.scale;
         Rect::from_min_size(self.origin + vec2(0.0, y), self.sheet * self.scale)
     }
@@ -135,7 +138,7 @@ impl View {
         model: &Model,
         document: &OpenDocument,
         out: &mut Commands,
-    ) {
+    ) -> Placement {
         let view = ui.available_rect_before_wrap();
         let zoom = model.preferences.zoom;
         let editor = &document.editor;
@@ -186,7 +189,7 @@ impl View {
             self.caret(ui, model, editor, placement, view);
             let middle = visible.min.y + visible.height() * 0.35;
             let page = middle / ((sheet.y + GAP) * scale);
-            (page.max(0.0) as usize).min(pages - 1)
+            ((page.max(0.0) as usize).min(pages - 1), placement)
         });
         self.letters.finish(ui.ctx());
         self.pictures.finish();
@@ -196,8 +199,9 @@ impl View {
             offset: output.state.clamped_offset(),
             size: view.size(),
             sheet,
-            page: output.inner,
+            page: output.inner.0,
         });
+        output.inner.1
     }
 
     /// Desplazamiento que hace falta por un cambio de zoom o para que algo se vea.
@@ -304,6 +308,13 @@ impl View {
             if let Some(icon) = icon {
                 ui.set_cursor_icon(icon);
             }
+            if model.brush.is_some() && over {
+                let place = Rect::from_min_size(pos + vec2(10.0, 8.0), vec2(16.0, 16.0));
+                let layer = egui::LayerId::new(egui::Order::Tooltip, Id::unique("pincel"));
+                let painter = ui.ctx().layer_painter(layer);
+                painter.rect_filled(place.expand(3.0), 4.0, ACCENT);
+                icons::brush(&painter, place.shrink2(vec2(0.0, 1.0)), Color32::WHITE);
+            }
         }
         if let Some(pos) = response.interact_pointer_pos() {
             let shift = ui.input(|i| i.modifiers.shift);
@@ -358,6 +369,10 @@ impl View {
                     ui.request_repaint();
                 }
             }
+        }
+        let released = response.clicked() || response.drag_stopped_by(egui::PointerButton::Primary);
+        if released && model.brush.is_some() && self.drag.is_none() && !self.on_picture {
+            out.push(Command::ApplyBrush);
         }
         if !ui.input(|i| i.pointer.any_down()) {
             self.on_picture = false;
@@ -544,7 +559,8 @@ impl View {
         };
         option(ui, selected, "Cortar", Command::Cut);
         option(ui, selected, "Copiar", Command::Copy);
-        option(ui, true, "Pegar", Command::AskPaste);
+        option(ui, true, "Pegar", Command::AskPaste(true));
+        option(ui, true, "Pegar sin formato", Command::AskPaste(false));
         ui.separator();
         if let Some(picture) = editor.picture() {
             let (width, height) = picture.natural_size();
@@ -815,7 +831,7 @@ impl Pen<'_> {
                     draw_selection(painter, editor, paragraph, line, corner, scale);
                 }
             }
-            for piece in line.label.iter().chain(&line.pieces) {
+            for piece in line.drawn() {
                 if let Some(picture) = piece.picture {
                     let size = vec2(picture.width.points(), picture.height.points()) * scale;
                     let corner = base + vec2(piece.x * scale, -size.y);
@@ -829,6 +845,16 @@ impl Pen<'_> {
                 }
             }
             draw_bars(painter, &line.strokes(), base, scale, 1.0);
+            if self.model.preferences.marks
+                && let Some(own) = text.paragraphs().get(paragraph)
+            {
+                let starts = editor.is_some() && own.format.page_break;
+                if starts && line.range.start == 0 && own.format.cell.is_none() {
+                    let ends = [sheet.x + x * scale, sheet.x + (x + line.limit) * scale];
+                    self.page_break(corner.y, ends);
+                }
+                self.marks(own, line, base);
+            }
             if self.model.preferences.spelling.on {
                 if mistakes.0 != paragraph {
                     mistakes = (paragraph, self.mistakes(text, paragraph));
@@ -853,6 +879,88 @@ impl Pen<'_> {
         spelling.mistakes(&paragraph.chars, self.language, move || {
             ctx.request_repaint();
         })
+    }
+
+    /// Los espacios, las tabulaciones y los saltos, que en el papel no se ven.
+    fn marks(&mut self, paragraph: &Paragraph, line: &Line, base: Pos2) {
+        let (painter, scale) = (self.painter, self.scale);
+        let stroke = egui::Stroke::new((0.7 * scale).clamp(1.0, 2.0), MARK);
+        for offset in line.range.clone() {
+            let c = paragraph.chars[offset];
+            let size = c.style.points();
+            let (from, to) = (line.x(offset), line.x(offset + 1));
+            // Los espacios que quedan afuera del margen se amontonarían.
+            if from > line.limit + size {
+                break;
+            }
+            let at = |x: f32, up: f32| base + vec2(x, -up * size) * scale;
+            let middle = at((from + to) / 2.0, 0.25);
+            let dot = (0.055 * size * scale).max(0.9);
+            match c.ch {
+                '\t' => {
+                    let start = at(from, 0.25) + vec2(2.0, 0.0);
+                    let end = at(to, 0.25) - vec2(2.0, 0.0);
+                    if end.x > start.x + 2.0 {
+                        let head = (0.18 * size * scale).min(end.x - start.x);
+                        painter.line_segment([start, end], stroke);
+                        for side in [-0.6, 0.6] {
+                            let back = end + vec2(-head, head * side);
+                            painter.line_segment([end, back], stroke);
+                        }
+                    }
+                }
+                LINE_BREAK => {
+                    // Una flecha que baja y vuelve.
+                    let corner = at(from, 0.12) + vec2(0.62 * size * scale, 0.0);
+                    let end = at(from, 0.12) + vec2(0.15 * size * scale, 0.0);
+                    let top = corner - vec2(0.0, 0.3 * size * scale);
+                    painter.line_segment([top, corner], stroke);
+                    painter.line_segment([corner, end], stroke);
+                    let head = 0.14 * size * scale;
+                    for side in [-0.7, 0.7] {
+                        painter.line_segment([end, end + vec2(head, head * side)], stroke);
+                    }
+                }
+                // Los que no cortan el renglón.
+                '\u{a0}' | '\u{202f}' | '\u{2007}' => {
+                    painter.circle_stroke(middle, dot * 1.7, stroke);
+                }
+                ch if ch.is_whitespace() => {
+                    painter.circle_filled(middle, dot, MARK);
+                }
+                _ => {}
+            }
+        }
+        let end = paragraph.chars.len();
+        if line.range.end == end && line.last_offset() == end {
+            let last = paragraph.chars.last().map_or(paragraph.mark, |c| c.style);
+            let [r, g, b, _] = MARK.to_array();
+            let style = Style {
+                size: last.size,
+                color: Some(Color([r, g, b])),
+                ..Style::default()
+            };
+            let pos = base + vec2(line.x(end) + 0.08 * style.points(), 0.0) * scale;
+            self.letters.draw(painter, pos, "¶", style, scale);
+        }
+    }
+
+    /// Avisa que el párrafo que sigue empieza en otra hoja porque se lo pidió. Va en el margen.
+    fn page_break(&self, top: f32, [from, to]: [f32; 2]) {
+        let y = top - 5.0;
+        let font = egui::FontId::proportional(11.0);
+        let text = "Salto de página".to_owned();
+        let galley = self.painter.layout_no_wrap(text, font, MARK);
+        let middle = (from + to) / 2.0;
+        let half = galley.size().x / 2.0 + 6.0;
+        let stroke = egui::Stroke::new(1.0, MARK);
+        for ends in [(from, middle - half), (middle + half, to)] {
+            let ends = [pos2(ends.0, y), pos2(ends.1, y)];
+            let line = egui::Shape::dashed_line(&ends, stroke, 4.0, 3.0);
+            self.painter.extend(line);
+        }
+        let corner = pos2(middle, y) - galley.size() / 2.0;
+        self.painter.galley(corner, galley, MARK);
     }
 
     /// Marca lo que se busca.

@@ -12,6 +12,7 @@ use crate::model::page::{Document, Page};
 use crate::model::picture::Picture;
 use crate::model::role::Role;
 use crate::model::spelling::Language;
+use crate::model::stops::{Kind, Leader, Stop, Stops};
 use crate::model::table::Cell;
 use crate::model::text::{
     Char, LINE_BREAK, PAGE_COUNT, PAGE_NUMBER, Paragraph, Script, Size, Style, clean,
@@ -22,6 +23,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::{Cursor, Read as _};
 use styles::{
     Definition, define_graphic, define_paragraph, define_table, define_text, first_family, merge,
+    read_stop,
 };
 use zip::ZipArchive;
 
@@ -63,6 +65,13 @@ pub fn read(data: &[u8]) -> Result<Read, String> {
     }
     let mut parser = Parser {
         files,
+        stops_from_indent: part("settings.xml").is_none_or(|settings| {
+            let name = "\"TabsRelativeToIndent\"";
+            let after = settings
+                .split_once(name)
+                .and_then(|(_, a)| a.split_once('>'));
+            after.is_none_or(|(_, value)| !value.trim_start().starts_with("false"))
+        }),
         ..Parser::default()
     };
     let damaged = |e: quick_xml::Error| format!("El documento está dañado: {e}");
@@ -164,13 +173,14 @@ struct OpenFrame {
 struct Current {
     chars: Vec<Char>,
     format: Format,
-    tabs: bool,
 }
 
 #[derive(Default)]
 struct Parser {
     /// Por familia (`paragraph` o `text`) y nombre; el nombre vacío es el predeterminado.
     styles: HashMap<(String, String), Definition>,
+    /// Las tabulaciones se miden desde la sangría, y no desde el margen.
+    stops_from_indent: bool,
     /// Tipografía que corresponde a cada nombre que usa el archivo.
     fonts: HashMap<String, Family>,
     /// Estilo que se está leyendo.
@@ -434,15 +444,7 @@ impl Parser {
     fn close(&mut self, name: &[u8]) {
         match name {
             b"text:p" | b"text:h" if self.in_body => {
-                if let Some(Current {
-                    chars,
-                    format,
-                    tabs,
-                }) = self.current.take()
-                {
-                    if tabs && chars.iter().any(|c| c.ch == '\t') {
-                        self.lost.insert(Lost::Formatting);
-                    }
+                if let Some(Current { chars, format }) = self.current.take() {
                     self.paragraphs.push(Paragraph {
                         chars: compose(chars),
                         mark: self.spans.first().copied().unwrap_or_default(),
@@ -630,10 +632,13 @@ impl Parser {
             format.cell = Some(cell);
             format.page_break = false;
         }
+        if self.stops_from_indent {
+            // Acá se miden desde el margen, como las muestra la regla.
+            format.stops = format.stops.shifted(format.indents().0);
+        }
         self.current = Some(Current {
             chars: Vec::new(),
             format,
-            tabs: definition.tabs,
         });
         self.spans = vec![definition.over(Style::default())];
         self.after_space = true;
@@ -888,11 +893,18 @@ impl Parser {
                 }
             }
             // Tabulaciones y letras capitales propias del estilo.
-            b"style:tab-stop" | b"style:drop-cap" => {
+            b"style:tab-stops" | b"style:tab-stop" | b"style:drop-cap" => {
                 if let Some(key) = &self.defining
                     && let Some(definition) = self.styles.get_mut(key)
                 {
-                    definition.tabs |= name == b"style:tab-stop";
+                    if name != b"style:drop-cap" {
+                        // Aunque no haya ninguna adentro, reemplazan a las que hereda.
+                        let stops = definition.stops.get_or_insert_default();
+                        if let Some((stop, same)) = read_stop(e) {
+                            stops.push(stop);
+                            definition.lossy |= !same;
+                        }
+                    }
                     definition.lossy |= attribute(e, "style:lines").is_some_and(|l| l != "1");
                 }
             }

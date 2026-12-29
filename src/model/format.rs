@@ -2,6 +2,7 @@
 
 use super::list::{List, Marker, Start};
 use super::role::Role;
+use super::stops::Stops;
 use super::table::Cell;
 
 /// Una medida, en milésimas de centímetro: así las que se escriben con decimales son exactas.
@@ -97,6 +98,8 @@ pub struct Format {
     pub right: Length,
     /// Lo que se corre el primer renglón respecto de los demás; negativo, hacia la izquierda.
     pub first: Length,
+    /// Tabulaciones puestas a mano. Después de la última siguen las comunes.
+    pub stops: Stops,
     pub list: Option<List>,
     /// Empieza en una hoja nueva.
     pub page_break: bool,
@@ -115,6 +118,7 @@ impl Default for Format {
             left: Length::ZERO,
             right: Length::ZERO,
             first: Length::ZERO,
+            stops: Stops::default(),
             list: None,
             page_break: false,
             cell: None,
@@ -168,6 +172,14 @@ pub enum Reformat {
     Left(Length),
     Right(Length),
     First(Length),
+    /// Lo que se mueve en la regla, medido desde el margen y contando lo que corre una lista.
+    /// Todo el párrafo, conservando lo que se corre el primer renglón.
+    MoveLeft(Length),
+    /// Todos los renglones menos el primero, que queda donde estaba.
+    MoveRest(Length),
+    /// Solo el primero.
+    MoveFirst(Length),
+    Stops(Stops),
     /// Aumenta (`true`) o disminuye la sangría izquierda un paso. En una lista, cambia de
     /// nivel.
     Indent(bool),
@@ -190,6 +202,17 @@ impl Reformat {
             Self::Left(length) => format.left = length,
             Self::Right(length) => format.right = length,
             Self::First(length) => format.first = length,
+            Self::MoveLeft(to) => format.left = format.left + (to - format.indents().0),
+            Self::MoveRest(to) => {
+                let moved = to - format.indents().0;
+                format.left = format.left + moved;
+                format.first = format.first - moved;
+            }
+            Self::MoveFirst(to) => {
+                let (left, first) = format.indents();
+                format.first = format.first + (to - left - first);
+            }
+            Self::Stops(stops) => format.stops = stops,
             Self::Indent(more) => match format.list {
                 Some(list) => format.list = list.moved(more).or(format.list),
                 None => format.left = format.left.step(more),
@@ -234,6 +257,31 @@ mod tests {
             assert_eq!(Length::parse(text).map(Length::cm), cm, "{text:?}");
         }
         assert!((Length::from_cm(2.54).points() - 72.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn mover_en_la_regla() {
+        let cm = Length::from_cm;
+        for list in [None, Some(List::new(Marker::NUMBERS[0]))] {
+            let start = Format {
+                left: cm(1.0),
+                first: cm(0.5),
+                list,
+                ..Format::default()
+            };
+            let (_, hang) = start.indents();
+            let places = |change: Reformat| {
+                let (left, first) = change.apply(start).indents();
+                (left, left + first)
+            };
+            assert_eq!(
+                places(Reformat::MoveLeft(cm(3.0))),
+                (cm(3.0), cm(3.0) + hang)
+            );
+            let (left, first) = start.indents();
+            assert_eq!(places(Reformat::MoveRest(cm(3.0))), (cm(3.0), left + first));
+            assert_eq!(places(Reformat::MoveFirst(cm(3.0))), (left, cm(3.0)));
+        }
     }
 
     #[test]

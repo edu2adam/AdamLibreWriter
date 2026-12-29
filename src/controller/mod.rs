@@ -8,6 +8,7 @@
 //! 4. esas órdenes se ejecutan ([`App::execute`]) y se ven en el cuadro siguiente.
 
 mod autosave;
+mod clipboard;
 mod command;
 mod files;
 mod keyboard;
@@ -26,7 +27,7 @@ use crate::model::recovery::Recovery;
 use crate::model::spelling;
 use crate::model::text::{Style, Text};
 use crate::model::{Leave, Model};
-use crate::platform;
+use crate::platform::{self, Clipboard};
 use crate::view::{Follow, View};
 pub use command::{Command, Commands};
 use eframe::egui;
@@ -42,6 +43,9 @@ pub struct App {
     view: View,
     /// Lo último que se copió, para pegarlo con su formato.
     copied: Option<(String, Text)>,
+    clipboard: Clipboard,
+    /// Lo próximo que llegue del portapapeles se pega sin formato: cuándo se lo pidió.
+    paste_plain: Option<f64>,
     /// Cuántos documentos nuevos se crearon.
     untitled: usize,
     /// El usuario ya decidió qué hacer con los cambios: se puede cerrar.
@@ -63,6 +67,7 @@ impl App {
         let (recovery, found) = folder.map(Recovery::start).unwrap_or_default();
         let mut app = Self::start(&cc.egui_ctx, preferences, initial);
         app.recovery = recovery;
+        app.clipboard = Clipboard::connect();
         app.model.found = found;
         app
     }
@@ -76,6 +81,8 @@ impl App {
             model: Model::new(preferences),
             view: View::default(),
             copied: None,
+            clipboard: Clipboard::default(),
+            paste_plain: None,
             untitled: 0,
             allow_close: false,
             recovery: Recovery::default(),
@@ -198,7 +205,42 @@ impl App {
                 self.leave(ctx);
             }
             Command::CancelLeaving => self.cancel_leaving(),
-            Command::AskPaste => ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste),
+            Command::AskPaste(formatted) => {
+                self.paste_plain = (!formatted).then(|| ctx.input(|i| i.time));
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            }
+            Command::Paste(text) => self.paste(ctx, &text),
+            Command::Copy | Command::Cut => self.copy(ctx, command == Command::Cut),
+            Command::PickBrush(keep) => {
+                let editor = self.model.tabs.current().map(|d| &d.editor);
+                self.model.brush = match (self.model.brush, editor) {
+                    // El segundo clic de un doble clic.
+                    (Some((brush, false)), _) if keep => Some((brush, true)),
+                    (None, Some(editor)) => Some((editor.pick_brush(), keep)),
+                    _ => None,
+                };
+            }
+            Command::DropBrush => self.model.brush = None,
+            Command::ApplyBrush => {
+                let document = self.model.tabs.current_mut();
+                if let (Some((brush, keep)), Some(document)) = (self.model.brush, document) {
+                    document.editor.apply_brush(brush);
+                    self.model.brush = keep.then_some((brush, true));
+                }
+            }
+            Command::SetRuler(on) => self.model.preferences.ruler = on,
+            Command::ToggleMarks => {
+                self.model.preferences.marks = !self.model.preferences.marks;
+            }
+            Command::ToggleSymbols => {
+                self.model.symbols = !self.model.symbols;
+                if self.model.symbols {
+                    self.view.focus_symbols();
+                }
+            }
+            Command::ToggleRuler => {
+                self.model.preferences.ruler = !self.model.preferences.ruler;
+            }
             Command::Compose(text) => self.model.composing = text,
             Command::ShowPage(page) => self.view.follow(Follow::Page(page)),
             Command::SetZoom(zoom) => {
@@ -279,12 +321,19 @@ impl App {
                     Command::SetHighlight(Some(color), _) => {
                         self.model.preferences.highlight = color;
                     }
+                    // Quien se pone a escribir ya no está pintando.
+                    Command::Insert(_) | Command::Erase(_) => self.model.brush = None,
+                    Command::InsertSymbol(ch) => self.model.preferences.remember_symbol(ch),
                     _ => {}
                 }
                 if let Some(document) = self.model.tabs.current_mut() {
                     let screen = self.view.height() / self.model.preferences.zoom;
-                    edit(ctx, &mut document.editor, &mut self.copied, screen, command);
-                    self.view.follow(Follow::Caret);
+                    // Al mover un margen, lo que se está mirando no se corre.
+                    let still = matches!(command, Command::SetPage(_, true));
+                    edit(&mut document.editor, screen, command);
+                    if !still {
+                        self.view.follow(Follow::Caret);
+                    }
                 }
             }
         }
@@ -352,34 +401,9 @@ impl App {
 }
 
 /// Las órdenes que solo tocan el texto o el cursor.
-fn edit(
-    ctx: &egui::Context,
-    editor: &mut Editor,
-    copied: &mut Option<(String, Text)>,
-    screen: f32,
-    command: Command,
-) {
-    let mut copy = |editor: &Editor| {
-        let text = editor.selected();
-        let plain = text.to_plain();
-        ctx.copy_text(plain.clone());
-        *copied = Some((plain, text));
-    };
+fn edit(editor: &mut Editor, screen: f32, command: Command) {
     match command {
         Command::Insert(text) => editor.insert(&text),
-        Command::Paste(text) => {
-            // El portapapeles de Windows usa otro fin de renglón.
-            let text = text.replace("\r\n", "\n");
-            match copied {
-                Some((plain, rich)) if *plain == text => editor.paste(rich.clone()),
-                _ => editor.paste_plain(&text),
-            }
-        }
-        Command::Copy if editor.has_selection() => copy(editor),
-        Command::Cut if editor.has_selection() => {
-            copy(editor);
-            editor.erase(Motion::Right);
-        }
         Command::NewParagraph => editor.new_paragraph(),
         Command::LineBreak => editor.line_break(),
         Command::Erase(motion) => editor.erase(motion),
@@ -403,6 +427,7 @@ fn edit(
         Command::ClearFormat => editor.clear_format(),
         Command::Tab(forward) => editor.tab(forward),
         Command::PageBreak => editor.page_break(),
+        Command::InsertSymbol(ch) => editor.insert_symbol(ch),
         Command::InsertPicture(picture) => editor.insert_picture(picture),
         Command::ResizePicture(width, height, adjusting) => {
             editor.resize_picture(width, height, adjusting);

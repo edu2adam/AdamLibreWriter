@@ -86,6 +86,7 @@ pub fn prepare(ready: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         system();
         ready();
+        symbol_families();
     });
 }
 
@@ -202,6 +203,17 @@ const EQUIVALENT: [&[&str]; 5] = [
     &["Calibri", "Carlito"],
     &["Cambria", "Caladea"],
 ];
+
+/// La primera que esté instalada o, si no hay ninguna, la primera que tenga una que mida lo mismo.
+pub fn first_known(families: &[Family]) -> Option<Family> {
+    let installed = |f: &&Family| key(available(**f)) == key(**f);
+    let similar = |f: &&Family| {
+        let mut names = EQUIVALENT.iter().flat_map(|g| g.iter());
+        names.any(|n| n.eq_ignore_ascii_case(f.0))
+    };
+    let found = families.iter().find(installed);
+    found.or_else(|| families.iter().find(similar)).copied()
+}
 
 /// La misma si está instalada; si no, la que más se le parezca.
 fn available(family: Family) -> Family {
@@ -324,6 +336,100 @@ fn load(family: Family, bold: bool, italic: bool) -> Option<Face> {
     )
 }
 
+// --- Símbolos ------------------------------------------------------------------------------
+
+/// Las que suelen tener símbolos, de las que mejor quedan junto a un texto a las que menos.
+const WITH_SYMBOLS: [&str; 11] = [
+    "Liberation Serif",
+    "Times New Roman",
+    "Cambria Math",
+    "Cambria",
+    "Segoe UI Symbol",
+    "Segoe UI",
+    "Arial Unicode MS",
+    "DejaVu Serif",
+    "DejaVu Sans",
+    "Noto Sans Symbols2",
+    "Noto Sans Math",
+];
+
+/// Si la tipografía de ese estilo tiene ese carácter.
+pub fn has(style: Style, ch: char) -> bool {
+    face(style).covers(ch)
+}
+
+/// Una tipografía instalada con ese carácter, para cuando la del texto no lo tiene.
+pub fn family_with(ch: char) -> Option<Family> {
+    if let Some(family) = symbol_families().get(&ch) {
+        return Some(*family);
+    }
+    // No es de los que ofrece el programa: se lo busca una vez.
+    static OTHERS: Mutex<Option<HashMap<char, Option<Family>>>> = Mutex::new(None);
+    let mut others = OTHERS.lock().unwrap_or_else(PoisonError::into_inner);
+    let others = others.get_or_insert_default();
+    if let Some(known) = others.get(&ch) {
+        return *known;
+    }
+    let mut found = None;
+    each_symbol_face(|family, face| {
+        if face.glyph_index(ch).is_some() {
+            found = Some(family);
+        }
+        found.is_some()
+    });
+    others.insert(ch, found);
+    found
+}
+
+/// Para cada símbolo que ofrece el programa, la primera tipografía que lo tiene.
+fn symbol_families() -> &'static HashMap<char, Family> {
+    static FOUND: OnceLock<HashMap<char, Family>> = OnceLock::new();
+    FOUND.get_or_init(|| {
+        let mut left: HashSet<char> = super::symbols::all().collect();
+        let mut found = HashMap::new();
+        each_symbol_face(|family, face| {
+            left.retain(|ch| {
+                let has = face.glyph_index(*ch).is_some();
+                if has {
+                    found.insert(*ch, family);
+                }
+                !has
+            });
+            left.is_empty()
+        });
+        found
+    })
+}
+
+/// Recorre las tipografías instaladas, primero las que suelen tener símbolos, hasta que
+/// `visit` diga que ya está.
+fn each_symbol_face(mut visit: impl FnMut(Family, &ttf_parser::Face) -> bool) {
+    let system = system();
+    let preferred = WITH_SYMBOLS.into_iter().map(Family::new);
+    let others = system.names.iter().copied();
+    let mut seen = HashSet::new();
+    for family in preferred.chain(others) {
+        if !seen.insert(key(family)) {
+            continue;
+        }
+        let done = if family == Family::default() {
+            ttf_parser::Face::parse(BUNDLED[0], 0).is_ok_and(|face| visit(family, &face))
+        } else {
+            let files = system.families.get(&key(family)).into_iter().flatten();
+            // La común: ni negrita ni cursiva.
+            let file = files.min_by_key(|f| (f.italic, f.weight.abs_diff(400)));
+            let read = |data: &[u8], index| {
+                ttf_parser::Face::parse(data, index).is_ok_and(|face| visit(family, &face))
+            };
+            file.and_then(|f| system.files.with_face_data(f.id, read))
+                .unwrap_or(false)
+        };
+        if done {
+            return;
+        }
+    }
+}
+
 /// A qué distancia por debajo de la línea de base va el subrayado (su centro) y su grosor,
 /// en puntos. Es el mismo en negrita y cursiva, para que no tenga escalones.
 pub fn underline(style: Style) -> (f32, f32) {
@@ -385,6 +491,13 @@ impl Face {
             units,
             font,
         })
+    }
+
+    /// Si tiene ese carácter.
+    pub fn covers(&self, ch: char) -> bool {
+        shape(ch.encode_utf8(&mut [0; 4]), self)
+            .iter()
+            .all(|g| g.id != 0)
     }
 
     /// El archivo ya interpretado, con su grosor.

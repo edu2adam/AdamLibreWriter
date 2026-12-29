@@ -196,6 +196,12 @@ fn insert_menu(ui: &mut egui::Ui, document: &OpenDocument, out: &mut Commands) {
     ui.add_enabled_ui(!in_table, |ui| {
         ui.menu_button("Tabla", |ui| table_menu(ui, out));
     });
+    let symbols =
+        Button::new("Carácter especial…").right_text(RichText::new("Ctrl+Mayús+I").weak().small());
+    if ui.add(symbols).clicked() {
+        out.push(Command::ToggleSymbols);
+        ui.close();
+    }
     ui.separator();
     let mut option = |enabled, label: &str, shortcut: &str, command| {
         let shortcut = RichText::new(shortcut).weak().small();

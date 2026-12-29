@@ -1,7 +1,9 @@
 //! El programa completo sin abrir una ventana: se le mandan teclas y se mira qué quedó.
 
+use super::clipboard::Rich;
 use super::*;
 use crate::model::fonts::Family;
+use crate::model::format::Align;
 use crate::model::text::{Position, Size};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 
@@ -13,6 +15,11 @@ const CTRL: Modifiers = Modifiers {
     command: true,
     ..Modifiers::NONE
 };
+
+/// Dónde empieza la hoja, que está centrada en lo que deja la regla del costado.
+fn sheet_left() -> f32 {
+    24.0 + (1100.0 - 24.0 - 595.28 * 4.0 / 3.0) / 2.0
+}
 
 struct Window {
     ctx: egui::Context,
@@ -146,18 +153,17 @@ fn escribir_guardar_y_abrir() {
 fn seleccionar_con_el_puntero() {
     let mut w = Window::new();
     w.write("Una palabra larga");
-    let shown = Rect::from_min_size(Pos2::ZERO, vec2(1100.0, 800.0));
     // La hoja está centrada: se busca el primer renglón de arriba hacia abajo.
-    let left = (shown.width() - 595.28 * 4.0 / 3.0) / 2.0 + MARGIN * 4.0 / 3.0;
+    let left = sheet_left() + MARGIN * 4.0 / 3.0;
     let x = |offset| w.editor().layout().baseline(Position::new(0, offset)).x - MARGIN;
     let (from, to) = (x(4) * 4.0 / 3.0 + left, x(11) * 4.0 / 3.0 + left);
-    w.mouse(pos2(from, 187.0), true);
-    w.mouse(pos2(from, 187.0), false);
+    w.mouse(pos2(from, 211.0), true);
+    w.mouse(pos2(from, 211.0), false);
     assert_eq!(w.editor().cursor(), Position::new(0, 4));
     w.time += 1.0;
-    w.mouse(pos2(from, 187.0), true);
-    w.frame(vec![Event::PointerMoved(pos2(to, 187.0))]);
-    w.mouse(pos2(to, 187.0), false);
+    w.mouse(pos2(from, 211.0), true);
+    w.frame(vec![Event::PointerMoved(pos2(to, 211.0))]);
+    w.mouse(pos2(to, 211.0), false);
     assert_eq!(w.editor().selected().to_plain(), "palabra");
     w.key(Key::B, CTRL);
     let bold = w.editor().text().chars().filter(|c| c.style.bold).count();
@@ -667,4 +673,231 @@ fn elegir_qué_imprimir() {
     w.key(Key::Escape, Modifiers::NONE);
     w.frame(Vec::new());
     assert!(w.app.model.printing.is_none());
+}
+
+/// Los colores y las tipografías de otro programa llegan por el portapapeles como HTML.
+#[test]
+fn pegar_de_otro_programa() {
+    let page = "<meta charset='utf-8'><p style='text-align:center'><b>uno</b></p><p>dos</p>";
+    let inline = "<span style='color:#ff0000'>uno dos</span>";
+    let ctx = egui::Context::default();
+    let mut w = Window::new();
+    w.app.paste_from(&ctx, "uno\ndos", &Rich::Html(page.into()));
+    assert_eq!(w.text(), "uno\ndos");
+    let paragraphs = w.editor().text().paragraphs().to_vec();
+    assert_eq!(paragraphs[0].format.align, Align::Center);
+    assert!(paragraphs[0].chars[0].style.bold);
+    // Se deshace de una vez.
+    w.key(Key::Z, CTRL);
+    assert_eq!(w.text(), "");
+    w.app.paste_from(&ctx, "uno\ndos", &Rich::None);
+    assert!(w.editor().text().chars().all(|c| !c.style.bold));
+    w.key(Key::Z, CTRL);
+    // Un pedazo sigue con el formato del párrafo que lo recibe.
+    w.key(Key::E, CTRL);
+    w.app
+        .paste_from(&ctx, "uno dos", &Rich::Html(inline.into()));
+    let paragraph = w.editor().text().paragraphs()[0].clone();
+    assert_eq!(paragraph.format.align, Align::Center);
+    assert!(paragraph.chars.iter().all(|c| c.style.color.is_some()));
+    // Si el formato es de otra copia, vale el texto.
+    w.key(Key::A, CTRL);
+    w.app
+        .paste_from(&ctx, "otra cosa", &Rich::Html(inline.into()));
+    assert_eq!(w.text(), "otra cosa");
+}
+
+#[test]
+fn pegar_sin_formato() {
+    let shift = CTRL | Modifiers::SHIFT;
+    let mut w = Window::new();
+    w.key(Key::B, CTRL);
+    w.write("ab");
+    w.key(Key::A, CTRL);
+    w.frame(vec![Event::Copy]);
+    w.key(Key::End, Modifiers::NONE);
+    w.key(Key::B, CTRL);
+    w.key(Key::V, shift);
+    w.frame(vec![Event::Paste("ab".into())]);
+    let bold =
+        |w: &Window| -> Vec<bool> { w.editor().text().chars().map(|c| c.style.bold).collect() };
+    assert_eq!(bold(&w), [true, true, false, false]);
+    // El pedido vale una sola vez, y no queda pendiente si no había nada para pegar.
+    w.frame(vec![Event::Paste("ab".into())]);
+    assert_eq!(bold(&w)[4..], [true, true]);
+    w.key(Key::V, shift);
+    w.time += 5.0;
+    w.frame(vec![Event::Paste("ab".into())]);
+    assert_eq!(bold(&w)[6..], [true, true]);
+}
+
+#[test]
+fn pincel() {
+    let mut w = Window::new();
+    w.key(Key::B, CTRL);
+    w.write("uno");
+    w.key(Key::B, CTRL);
+    w.write(" dos tres");
+    w.app
+        .execute(&w.ctx.clone(), Command::SelectWord(Position::new(0, 1)));
+    w.key(Key::C, CTRL | Modifiers::SHIFT);
+    assert!(w.app.model.brush.is_some());
+    // Un clic en otra palabra le da el mismo aspecto, y el pincel se suelta.
+    let at = |w: &Window, offset| {
+        let x = w.editor().layout().baseline(Position::new(0, offset)).x;
+        pos2(sheet_left() + x * 4.0 / 3.0, 211.0)
+    };
+    let click = |w: &mut Window, pos| {
+        w.time += 1.0;
+        w.mouse(pos, true);
+        w.mouse(pos, false);
+    };
+    let bold = |w: &Window| -> String {
+        let chars = w.editor().text().chars();
+        chars.filter(|c| c.style.bold).map(|c| c.ch).collect()
+    };
+    let to = at(&w, 6);
+    click(&mut w, to);
+    assert_eq!(bold(&w), "unodos");
+    assert!(w.app.model.brush.is_none());
+    let to = at(&w, 10);
+    click(&mut w, to);
+    assert_eq!(bold(&w), "unodos");
+    // Con doble clic en el botón queda hasta soltarlo con Esc.
+    let ctx = w.ctx.clone();
+    w.app.execute(&ctx, Command::PickBrush(false));
+    w.app.execute(&ctx, Command::PickBrush(true));
+    for offset in [1, 6] {
+        let to = at(&w, offset);
+        click(&mut w, to);
+    }
+    assert_eq!(bold(&w), "");
+    assert!(w.app.model.brush.is_some());
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(w.app.model.brush.is_none());
+}
+
+#[test]
+fn regla() {
+    use crate::model::stops::Kind;
+    let mut w = Window::new();
+    w.write("Hola\tmundo");
+    let cm = 72.0 / 2.54 * 4.0 / 3.0;
+    let origin = sheet_left() + 2.0 * cm;
+    let drag = |w: &mut Window, from: Pos2, to: Pos2| {
+        w.time += 1.0;
+        w.frame(vec![Event::PointerMoved(from)]);
+        w.mouse(from, true);
+        w.frame(vec![Event::PointerMoved(to)]);
+        w.mouse(to, false);
+        w.frame(Vec::new());
+    };
+    let format = |w: &Window| w.editor().text().paragraphs()[0].format;
+    let bar = w.app.view.ruler_top();
+    let at = |cm_from_text: f32, y: f32| pos2(origin + cm_from_text * cm, bar + y);
+    // Un clic agrega una tabulación; se la corre arrastrando, y sale de la regla si se la suelta
+    // más abajo.
+    drag(&mut w, at(5.02, 14.0), at(5.02, 14.0));
+    let stops = |w: &Window| -> Vec<(f32, Kind)> {
+        let stops = format(w).stops;
+        stops.all().iter().map(|s| (s.at.cm(), s.kind)).collect()
+    };
+    assert_eq!(stops(&w), [(5.0, Kind::Left)]);
+    drag(&mut w, at(5.0, 14.0), at(7.3, 14.0));
+    assert_eq!(stops(&w), [(7.25, Kind::Left)]);
+    drag(&mut w, at(7.25, 14.0), at(7.0, 90.0));
+    assert_eq!(stops(&w), []);
+    w.key(Key::Z, CTRL);
+    assert_eq!(stops(&w), [(7.25, Kind::Left)]);
+    // Las sangrías: el primer renglón, los demás, todo, y la derecha.
+    drag(&mut w, at(0.0, 4.0), at(1.0, 4.0));
+    assert_eq!(format(&w).first.cm(), 1.0);
+    drag(&mut w, at(0.0, 21.0), at(2.0, 21.0));
+    assert_eq!((format(&w).left.cm(), format(&w).first.cm()), (2.0, 1.0));
+    drag(&mut w, at(2.0, 14.0), at(4.0, 14.0));
+    assert_eq!((format(&w).left.cm(), format(&w).first.cm()), (4.0, -1.0));
+    drag(&mut w, at(17.0, 20.0), at(15.5, 20.0));
+    assert!((format(&w).right.cm() - 1.5).abs() < 0.01);
+    // Los márgenes de la hoja. Todo un arrastre se deshace junto.
+    drag(&mut w, at(-0.2, 4.0), at(1.0, 4.0));
+    assert_eq!(w.editor().page().left.cm(), 3.0);
+    w.key(Key::Z, CTRL);
+    assert_eq!(w.editor().page().left.cm(), 2.0);
+    let top = bar + 24.0 + 16.0 + 2.0 * cm;
+    drag(&mut w, pos2(12.0, top), pos2(12.0, top + cm));
+    assert_eq!(w.editor().page().top.cm(), 3.0);
+    // Y no se pueden cruzar.
+    drag(&mut w, at(-0.2, 4.0), at(40.0, 4.0));
+    let page = w.editor().page();
+    assert_eq!((page.left.cm(), page.right.cm()), (16.0, 2.0));
+    // Oculta, la hoja ocupa su lugar.
+    w.key(Key::R, CTRL | Modifiers::SHIFT);
+    assert!(!w.app.model.preferences.ruler);
+    w.frame(Vec::new());
+}
+
+#[test]
+fn símbolos() {
+    use crate::model::fonts;
+    let mut w = Window::new();
+    let shift = CTRL | Modifiers::SHIFT;
+    w.write("a");
+    w.key(Key::I, shift);
+    assert!(w.app.model.symbols);
+    w.frame(Vec::new());
+    // Se busca por el nombre, y Entrar pone el primero y sigue en el documento.
+    assert!(w.app.view.is_typing());
+    w.write("euro");
+    assert_eq!(w.text(), "a");
+    w.key(Key::Enter, Modifiers::NONE);
+    w.frame(Vec::new());
+    assert!(!w.app.view.is_typing());
+    assert_eq!(w.text(), "a€");
+    // Uno que la tipografía del texto no tiene va con otra, y lo que sigue queda como estaba.
+    let ctx = w.ctx.clone();
+    let common = Family::default();
+    let rare = crate::model::symbols::all()
+        .find(|c| !fonts::has(Style::default(), *c) && fonts::family_with(*c).is_some());
+    if let Some(ch) = rare {
+        w.app.execute(&ctx, Command::InsertSymbol(ch));
+        w.write("b");
+        let families: Vec<Family> = w.editor().text().chars().map(|c| c.style.family).collect();
+        assert!(families[2] != common && families[3] == common);
+        let own = w.editor().text().paragraphs()[0].chars[2];
+        assert!(fonts::has(own.style, ch));
+        // Y en el PDF tampoco falta.
+        let exported = crate::model::pdf::export(w.editor(), "").unwrap();
+        assert!(exported.missing.is_empty());
+        assert_eq!(w.app.model.preferences.symbols, [ch, '€']);
+        w.key(Key::Z, CTRL);
+        w.key(Key::Z, CTRL);
+    }
+    assert_eq!(w.text(), "a€");
+    w.key(Key::Space, shift);
+    assert_eq!(w.text(), "a€\u{a0}");
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.app.model.symbols);
+}
+
+#[test]
+fn mostrar_los_espacios() {
+    let mut w = Window::new();
+    w.write("uno  dos\ttres\u{a0}");
+    w.key(Key::Enter, Modifiers::SHIFT);
+    w.key(Key::Enter, CTRL);
+    let pdf = |w: &Window| crate::model::pdf::export(w.editor(), "").unwrap().data;
+    let before = pdf(&w);
+    for (key, modifiers) in [
+        (Key::F10, CTRL),
+        (Key::Num8, CTRL | Modifiers::SHIFT),
+        (Key::F10, CTRL),
+    ] {
+        let on = w.app.model.preferences.marks;
+        w.key(key, modifiers);
+        assert_eq!(w.app.model.preferences.marks, !on);
+        w.frame(Vec::new());
+    }
+    // Es solo para la pantalla: ni el texto ni el PDF cambian.
+    assert_eq!(w.text(), "uno  dos\ttres\u{a0}\n\n");
+    assert_eq!(pdf(&w), before);
 }

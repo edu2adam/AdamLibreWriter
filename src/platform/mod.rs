@@ -1,7 +1,10 @@
 //! Lo que depende del sistema operativo: la ventana y los diálogos de archivos. Por ahora,
 //! Windows, Linux y macOS.
 
+mod clipboard;
 pub mod print;
+
+pub use clipboard::Clipboard;
 
 use crate::model::file::Format;
 use eframe::egui;

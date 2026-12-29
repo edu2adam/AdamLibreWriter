@@ -1,13 +1,15 @@
 //! Edición: cursor, selección, escribir, borrar, dar formato y deshacer. Lo de la hoja, el
 //! encabezado y el pie va en `sheet`, y lo de las tablas en `table`.
 
+mod brush;
 mod sheet;
 mod table;
 
+pub use brush::Brush;
 pub use table::TableChange;
 
 use super::color::Color;
-use super::fonts::Family;
+use super::fonts::{self, Family};
 use super::format::{Align, Format, Length, Reformat};
 use super::history::{Change, History, Kind, Tail};
 use super::layout::{Extent, Frame, Layout, Point};
@@ -15,6 +17,7 @@ use super::list::Marker;
 use super::page::{Document, Page, Part};
 use super::picture::Picture;
 use super::role::Role;
+use super::stops::Stops;
 use super::table::{next_id, repair, same_cell};
 use super::text::{
     Attribute, Char, LINE_BREAK, PAGE_COUNT, PAGE_NUMBER, Paragraph, Position, Size, Style, Text,
@@ -387,6 +390,25 @@ impl Editor {
         self.change(Edit::new(self.selection(), new, kind));
     }
 
+    /// Pone un símbolo. Si la tipografía del texto no lo tiene, va con otra, y lo que se escriba
+    /// después sigue como estaba.
+    pub fn insert_symbol(&mut self, ch: char) {
+        let style = self.style();
+        let family = if fonts::has(style, ch) {
+            style.family
+        } else {
+            fonts::family_with(ch).unwrap_or(style.family)
+        };
+        let own = Style { family, ..style };
+        let text = Text::plain(ch.encode_utf8(&mut [0; 4]), own);
+        let new = text.formatted(self.start_format());
+        if new.is_empty() {
+            return;
+        }
+        self.change(Edit::new(self.selection(), new, Kind::Single));
+        self.typing = Some(style);
+    }
+
     /// Pega texto. Se deshace en un solo paso.
     pub fn paste(&mut self, mut new: Text) {
         if new.is_empty() {
@@ -558,6 +580,7 @@ impl Editor {
             },
             left: Length::ZERO,
             right: Length::ZERO,
+            stops: Stops::default(),
             ..format.following()
         };
         (style, format)
@@ -763,7 +786,8 @@ impl Editor {
 
     // --- Formato de los párrafos -------------------------------------------------------------
 
-    fn start_format(&self) -> Format {
+    /// El del primer párrafo seleccionado, o el del cursor.
+    pub fn start_format(&self) -> Format {
         self.text().paragraphs()[self.selection().start.paragraph].format
     }
 

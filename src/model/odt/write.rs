@@ -8,6 +8,7 @@ use crate::model::list::{Counters, Digits, LEVELS, List, Marker, Numbering, Star
 use crate::model::page::{Document, Page};
 use crate::model::picture::Picture;
 use crate::model::role::Role;
+use crate::model::stops::{Kind, Leader};
 use crate::model::table::{Cell, WHOLE, around};
 use crate::model::text::{
     Char, LINE_BREAK, PAGE_COUNT, PAGE_NUMBER, Paragraph, Script, Style, Text,
@@ -276,7 +277,9 @@ fn shape(paragraph: &Paragraph) -> Shape {
         None if paragraph.chars.is_empty() => paragraph.mark,
         None => format.role.style(),
     };
-    if format.left == Length::ZERO && format.first == Length::ZERO {
+    let own_indent = format.left != Length::ZERO || format.first != Length::ZERO;
+    // Las tabulaciones se miden desde la sangría: ahí también hace falta.
+    if !own_indent && format.stops.is_empty() {
         // Las sangrías son las de la lista: no hace falta decirlas.
         format.list = None;
     }
@@ -846,7 +849,32 @@ fn write_format(out: &mut String, format: Format, base: Format) {
     if format.page_break {
         *out += r#" fo:break-before="page""#;
     }
-    *out += "/>";
+    if format.stops == base.stops {
+        *out += "/>";
+        return;
+    }
+    *out += "><style:tab-stops>";
+    for stop in format.stops.all() {
+        // Se miden desde la sangría.
+        let at = (stop.at - left).cm();
+        let kind = match stop.kind {
+            Kind::Left => "",
+            Kind::Center => r#" style:type="center""#,
+            Kind::Right => r#" style:type="right""#,
+            Kind::Decimal => r#" style:type="char" style:char=",""#,
+        };
+        let leader = match stop.leader {
+            Leader::None => "",
+            Leader::Dots => r#" style:leader-style="dotted" style:leader-text=".""#,
+            Leader::Dashes => r#" style:leader-style="dash" style:leader-text="-""#,
+            Leader::Line => r#" style:leader-style="solid" style:leader-text="_""#,
+        };
+        let _ = write!(
+            out,
+            r#"<style:tab-stop style:position="{at}cm"{kind}{leader}/>"#
+        );
+    }
+    *out += "</style:tab-stops></style:paragraph-properties>";
 }
 
 /// Lo que tienen unas letras distinto del estilo del que derivan.

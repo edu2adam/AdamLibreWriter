@@ -2,7 +2,7 @@
 
 Procesador de texto escrito en Rust, inspirado en LibreOffice Writer y con la interfaz de AdamPDFreader.
 
-## Qué hace (versión 0.2.92)
+## Qué hace (versión 0.3.1)
 
 - Escribir con negrita, cursiva, subrayado, tachado, superíndice y subíndice.
 - Color de letra y resaltado: de una paleta o uno propio. El botón vuelve a aplicar el último elegido.
@@ -22,12 +22,24 @@ Procesador de texto escrito en Rust, inspirado en LibreOffice Writer y con la in
 - Guardar como **PDF**, con las mismas páginas y renglones que se ven en la pantalla. El texto se puede buscar y copiar.
 - Imprimir todo o algunas hojas, con copias y de los dos lados. En Windows, con las opciones propias de cada impresora; en Linux y Mac, con CUPS.
 - Guardado automático: siempre hay una copia para recuperar lo que no se guardó si el programa o la computadora se cierran de golpe. Desde el menú de *Guardar* también se puede elegir que los documentos se guarden solos en su archivo.
-- Deshacer y rehacer, copiar y pegar, varias pestañas, documentos recientes, zoom y los 35 temas de AdamPDFreader.
+- Pegar con el formato que tenía en Word, LibreOffice, Excel, Google Docs o una página web: letras, colores, títulos, listas, tablas y, si el programa las copia, imágenes. También sin formato. Lo que se copia acá lleva su formato a los demás programas.
+- Pincel, para que un texto quede igual que otro: con un clic sirve una vez, y con doble clic hasta apretar Esc.
+- Reglas en centímetros, arriba y al costado. Arrastrando se cambian los márgenes, las sangrías y las tabulaciones (a la izquierda, centradas, a la derecha y decimales, con o sin puntos de relleno).
+- Más de 400 caracteres que no están en el teclado: comillas, monedas, matemática, flechas, letras griegas y con acentos de otros idiomas. Se buscan por su nombre («flecha derecha») o por su código. Si la tipografía del texto no tiene alguno, va con otra que sí.
+- Mostrar los espacios, las tabulaciones, los saltos de renglón, de párrafo y de página. Es solo para la pantalla: no se imprimen ni salen en el PDF.
+- Deshacer y rehacer, varias pestañas, documentos recientes, zoom y los 35 temas de AdamPDFreader.
 - Avisa antes de cerrar con cambios sin guardar, y no pisa un archivo que otro programa modificó.
 
 Si un documento usa una tipografía que no está instalada, se muestra con la más parecida (Arial por Liberation Sans, por ejemplo) y se conserva el nombre al guardar.
 
 Si se abre un documento con cosas que el programa todavía no maneja (notas, celdas unidas, cuadros de texto…), muestra el texto, avisa qué falta y al guardar pide otro nombre, para no arruinar el original.
+
+### Las reglas
+
+- Un clic agrega una tabulación, y se la corre arrastrando. Para quitarla, se la arrastra fuera de la regla. Con el botón derecho se cambia de clase o se le ponen puntos.
+- El cuadradito de la esquina elige qué clase de tabulación se agrega.
+- Las marcas con forma de flecha son las sangrías: la de arriba, del primer renglón; la de abajo, de los demás; la base, de todo el párrafo, y la de la derecha.
+- Todo se mueve de a cuartos de centímetro; con Alt, sin saltos.
 
 ### Atajos
 
@@ -41,11 +53,17 @@ Si se abre un documento con cosas que el programa todavía no maneja (notas, cel
 | Ctrl+Mayús+L / Ctrl+Mayús+U | Lista con viñetas / numerada |
 | Tab / Mayús+Tab | En una lista, al principio del renglón: bajar o subir de nivel. En una tabla: celda siguiente o anterior; en la última, agrega una fila |
 | Ctrl+Mayús+M | Borrar el formato |
+| Ctrl+Mayús+C | Copiar el formato con el pincel |
+| Ctrl+Mayús+V | Pegar sin formato |
+| Ctrl+Mayús+I | Caracteres especiales |
+| Ctrl+Mayús+Espacio | Espacio que no corta el renglón |
+| Ctrl+Mayús+R | Mostrar u ocultar las reglas |
+| Ctrl+F10 o Ctrl+Mayús+8 | Mostrar u ocultar los espacios y los saltos |
 | Ctrl+Entrar | Salto de página |
 | Ctrl+F / Ctrl+H | Buscar / buscar y reemplazar |
 | F3 / Mayús+F3 | La que sigue / la anterior |
 | F7 | Corregir la ortografía |
-| Esc | Cerrar la búsqueda o el corrector. Del encabezado o el pie, volver al texto |
+| Esc | Soltar el pincel. Cerrar la búsqueda, el corrector o los caracteres especiales. Del encabezado o el pie, volver al texto |
 | Ctrl+Mayús+. / Ctrl+Mayús+, | Agrandar / achicar la letra |
 | Ctrl+N / Ctrl+O | Documento nuevo / abrir |
 | Ctrl+S / Ctrl+Mayús+S | Guardar / guardar como |
@@ -74,8 +92,8 @@ En cada push, `.github/workflows/compilar.yml` prueba y compila el programa para
 Para publicar una versión se sube su etiqueta, con el mismo número que `Cargo.toml`:
 
 ```
-git tag v0.2.92
-git push origin v0.2.92
+git tag v0.3.1
+git push origin v0.3.1
 ```
 
 GitHub espera a que termine la compilación de ese commit y crea el *Release* con los programas. Si algo falla, no publica nada.
@@ -88,10 +106,10 @@ Modelo-Vista-Controlador, igual que AdamPDFreader:
 
 | Carpeta | Qué tiene |
 |---|---|
-| `src/model` | El texto y su formato (`text`, `format`, `color`, `list`, `role`), la hoja (`page`), la edición (`editor`, `history`), las páginas (`layout`), las tipografías (`fonts`), las imágenes (`picture`) y tablas (`table`), la búsqueda (`search`), el corrector (`spelling`), los formatos de archivo (`odt`, `docx`, `pdf`, y lo que comparten los lectores en `import`), las hojas para imprimir (`drawing`, `printing`), las copias de recuperación (`recovery`), los temas y las preferencias. No sabe cómo se dibuja |
+| `src/model` | El texto y su formato (`text`, `format`, `color`, `list`, `role`, `stops`), los caracteres especiales (`symbols`), la hoja (`page`), la edición (`editor`, `history`), las páginas (`layout`), las tipografías (`fonts`), las imágenes (`picture`) y tablas (`table`), la búsqueda (`search`), el corrector (`spelling`), los formatos de archivo (`odt`, `docx`, `pdf`, y lo que comparten los lectores en `import`), lo que se copia y se pega (`html`, `pasting`), las hojas para imprimir (`drawing`, `printing`), las copias de recuperación (`recovery`), los temas y las preferencias. No sabe cómo se dibuja |
 | `src/view` | La barra, las pestañas, las hojas y los diálogos. Lee el modelo, nunca lo cambia, y junta órdenes |
-| `src/controller` | Ejecuta esas órdenes (`command`) y las del teclado (`keyboard`). Los archivos van en `files`, buscar y corregir en `review`, el guardado automático en `autosave` e imprimir en `print` |
-| `src/platform` | La ventana, los diálogos de archivos del sistema y las impresoras (`print`) |
+| `src/controller` | Ejecuta esas órdenes (`command`) y las del teclado (`keyboard`). Los archivos van en `files`, buscar y corregir en `review`, el portapapeles en `clipboard`, el guardado automático en `autosave` e imprimir en `print` |
+| `src/platform` | La ventana, los diálogos de archivos del sistema, el portapapeles con formato (`clipboard`) y las impresoras (`print`) |
 
 Para agregar una función: se suma una orden en `controller/command.rs`, se ejecuta en `App::execute` (o en `edit`, si solo cambia el texto) y se emite desde la vista o el teclado.
 

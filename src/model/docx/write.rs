@@ -10,6 +10,7 @@ use crate::model::list::Numbering;
 use crate::model::page::{Band, Document, Page};
 use crate::model::picture::Picture;
 use crate::model::role::Role;
+use crate::model::stops::{Kind, Leader};
 use crate::model::table::{Cell, WHOLE, around};
 use crate::model::text::{
     Char, LINE_BREAK, PAGE_COUNT, PAGE_NUMBER, Paragraph, Position, Script, Style, Text,
@@ -375,6 +376,26 @@ fn write_properties(out: &mut String, style: Style, base: Style) {
 
 /// Lo que un formato de párrafo tiene distinto de otro, en el orden que exige Word.
 fn write_format(out: &mut String, format: Format, base: Format) {
+    if format.stops != base.stops {
+        *out += "<w:tabs>";
+        for stop in format.stops.all() {
+            let kind = match stop.kind {
+                Kind::Left => "left",
+                Kind::Center => "center",
+                Kind::Right => "right",
+                Kind::Decimal => "decimal",
+            };
+            let leader = match stop.leader {
+                Leader::None => "",
+                Leader::Dots => r#" w:leader="dot""#,
+                Leader::Dashes => r#" w:leader="hyphen""#,
+                Leader::Line => r#" w:leader="underscore""#,
+            };
+            let at = twips(stop.at);
+            let _ = write!(out, r#"<w:tab w:val="{kind}"{leader} w:pos="{at}"/>"#);
+        }
+        *out += "</w:tabs>";
+    }
     let mut spacing = String::new();
     for (name, own, before) in [
         ("before", format.before, base.before),

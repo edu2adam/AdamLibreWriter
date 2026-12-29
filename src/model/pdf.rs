@@ -56,7 +56,7 @@ pub fn export(editor: &Editor, title: &str) -> Result<Exported, String> {
             for (_, line, left, top) in layout.page_lines(page) {
                 let start = (left, sheet.page_height - top - line.above);
                 write_bars(&mut content, &line.highlights(), start);
-                for piece in line.label.iter().chain(&line.pieces) {
+                for piece in line.drawn() {
                     if let Some(picture) = piece.picture {
                         let known = pictures.entry(picture.id());
                         known.or_insert_with(|| (picture, next.bump()));

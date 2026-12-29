@@ -38,11 +38,11 @@
 ## Prioridad media
 
 ### Edición
-- [ ] 21. Pegar con formato desde otros programas, y pegar sin formato
-- [ ] 22. Copiar el formato de un texto a otro (pincel)
-- [ ] 23. Regla con márgenes, sangrías y tabulaciones
-- [ ] 24. Mostrar espacios y saltos de párrafo
-- [ ] 25. Caracteres especiales y símbolos
+- [x] 21. Pegar con formato desde otros programas, y pegar sin formato (versión 0.3.0)
+- [x] 22. Copiar el formato de un texto a otro (pincel) (versión 0.3.0)
+- [x] 23. Regla con márgenes, sangrías y tabulaciones (versión 0.3.0)
+- [x] 24. Mostrar espacios y saltos de párrafo (versión 0.3.1)
+- [x] 25. Caracteres especiales y símbolos (versión 0.3.1)
 - [ ] 26. Autocorrección, comillas tipográficas y mayúsculas automáticas
 - [ ] 27. Contador de palabras siempre a la vista
 - [ ] 28. Arrastrar texto seleccionado

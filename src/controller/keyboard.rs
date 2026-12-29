@@ -50,15 +50,18 @@ impl App {
                 }) => Some(Command::EraseAround(before_chars, after_chars)),
                 _ => None,
             };
-            // Esc vuelve del encabezado o el pie o, si no, cierra lo que esté abierto.
+            // Esc suelta el pincel, vuelve del encabezado o el pie o, si no, cierra lo que esté abierto.
             let command = command.and_then(|c| {
                 let part = self.model.tabs.current().map(|d| d.editor.part());
                 match c {
+                    Command::Enter(..) if self.model.brush.is_some() => Some(Command::DropBrush),
                     Command::Enter(..) if part == Some(Part::Body) => {
                         if self.model.search.open {
                             Some(Command::CloseSearch)
+                        } else if self.model.reviewing {
+                            Some(Command::CloseReview)
                         } else {
-                            self.model.reviewing.then_some(Command::CloseReview)
+                            self.model.symbols.then_some(Command::ToggleSymbols)
                         }
                     }
                     c => Some(c),
@@ -104,6 +107,8 @@ fn general(key: Key, m: Modifiers, tab: usize) -> Option<Command> {
         Key::F11 => return Some(Command::ToggleFullscreen),
         Key::F3 => return Some(Command::FindNext(!m.shift)),
         Key::F7 => return Some(Command::NextMistake),
+        // El de LibreOffice; el de Word es Ctrl+Mayús+8.
+        Key::F10 if m.command => return Some(Command::ToggleMarks),
         _ => {}
     }
     // En Mac, cambiar de pestaña es con Ctrl.
@@ -125,6 +130,9 @@ fn general(key: Key, m: Modifiers, tab: usize) -> Option<Command> {
         Key::H => Command::OpenSearch(true),
         Key::Plus | Key::Equals => Command::ZoomStep(true),
         Key::Minus => Command::ZoomStep(false),
+        Key::R if m.shift => Command::ToggleRuler,
+        Key::Num8 if m.shift => Command::ToggleMarks,
+        Key::I if m.shift => Command::ToggleSymbols,
         Key::Num0 => Command::SetZoom(1.0),
         Key::Num1 if !m.shift => Command::ZoomToWidth,
         _ => return None,
@@ -150,7 +158,11 @@ fn editing(key: Key, m: Modifiers) -> Option<Command> {
             Key::L if m.shift => Some(Command::ToggleList(Marker::BULLETS[0])),
             Key::U if m.shift => Some(Command::ToggleList(Marker::NUMBERS[0])),
             Key::M if m.shift => Some(Command::ClearFormat),
+            Key::V if m.shift => Some(Command::AskPaste(false)),
+            Key::C if m.shift => Some(Command::PickBrush(false)),
             Key::Enter => Some(Command::PageBreak),
+            // El espacio que no corta el renglón.
+            Key::Space if m.shift => Some(Command::Insert("\u{a0}".into())),
             Key::L => align(Align::Left),
             Key::E => align(Align::Center),
             Key::R => align(Align::Right),

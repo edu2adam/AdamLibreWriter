@@ -2,7 +2,7 @@
 //! zoom en `status_bar`.
 
 use super::review_bar::review_menu;
-use super::{View, file_name, theme};
+use super::{View, file_name, icons, theme};
 use crate::controller::{Command, Commands};
 use crate::model::Model;
 use crate::model::document::OpenDocument;
@@ -26,6 +26,8 @@ impl View {
                 icon.to_owned()
             }
         };
+        // Los grupos van separados por una línea: adentro, juntos.
+        ui.spacing_mut().item_spacing.x = 4.0;
         ui.horizontal(|ui| {
             if ui
                 .button(label("🗋", "Nuevo"))
@@ -75,8 +77,11 @@ impl View {
                 if !narrow {
                     self.sheet_menus(ui, document, false, out);
                     ui.menu_button("Revisar ⏷", |ui| review_menu(ui, model, document, out));
+                    symbols_button(ui, model, out);
                     ui.separator();
                     history_controls(ui, document, out);
+                    ui.separator();
+                    clipboard_controls(ui, model, document, out);
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -89,7 +94,12 @@ impl View {
                     } else {
                         document.name.clone()
                     };
+                    // Con dos o tres letras no se entendería.
+                    let room = ui.available_width() > 90.0;
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        if !room {
+                            return;
+                        }
                         ui.add(egui::Label::new(RichText::new(name).weak()).truncate());
                     });
                 }
@@ -110,6 +120,70 @@ fn history_controls(ui: &mut egui::Ui, document: &OpenDocument, out: &mut Comman
             .clicked()
         {
             out.push(command);
+        }
+    }
+}
+
+/// Abre el panel de los símbolos.
+fn symbols_button(ui: &mut egui::Ui, model: &Model, out: &mut Commands) {
+    let help = "Caracteres especiales y símbolos (Ctrl+Mayús+I)";
+    let button = icons::button(ui, model.symbols, 30.0, help, icons::omega);
+    if button.on_hover_text(help).clicked() {
+        out.push(Command::ToggleSymbols);
+    }
+}
+
+/// Cortar, copiar, pegar y copiar el formato.
+fn clipboard_controls(
+    ui: &mut egui::Ui,
+    model: &Model,
+    document: &OpenDocument,
+    out: &mut Commands,
+) {
+    let selected = document.editor.has_selection();
+    for (icon, command, help) in [
+        ("✂", Command::Cut, "Cortar (Ctrl+X)"),
+        ("🗐", Command::Copy, "Copiar (Ctrl+C)"),
+    ] {
+        let button = ui.add_enabled(selected, Button::new(icon));
+        if button.on_hover_text(help).clicked() {
+            out.push(command);
+        }
+    }
+    let help = "Pegar con el formato que tenía (Ctrl+V)";
+    let button = icons::button(ui, false, 30.0, "Pegar", icons::paste);
+    if button.on_hover_text(help).clicked() {
+        out.push(Command::AskPaste(true));
+    }
+    ui.menu_button("⏷", |ui| paste_menu(ui, out))
+        .response
+        .on_hover_text("Pegar con o sin formato");
+    brush_button(ui, model, out);
+}
+
+/// Con un clic sirve una vez; con dos, hasta soltarlo.
+pub(super) fn brush_button(ui: &mut egui::Ui, model: &Model, out: &mut Commands) {
+    let on = model.brush.is_some();
+    let button = icons::button(ui, on, 28.0, "Copiar el formato", icons::brush);
+    if button.double_clicked() {
+        out.push(Command::PickBrush(true));
+    } else if button.clicked() {
+        out.push(Command::PickBrush(false));
+    }
+    button.on_hover_text(
+        "Copiar el formato: poné el cursor en un texto, tocá el pincel y después marcá el texto que \
+         tiene que quedar igual (Ctrl+Mayús+C).\nCon doble clic sirve para varios, hasta apretar Esc",
+    );
+}
+
+fn paste_menu(ui: &mut egui::Ui, out: &mut Commands) {
+    for (label, keys, formatted) in [
+        ("Pegar", "Ctrl+V", true),
+        ("Pegar sin formato", "Ctrl+Mayús+V", false),
+    ] {
+        if ui.add(Button::new(label).shortcut_text(keys)).clicked() {
+            out.push(Command::AskPaste(formatted));
+            ui.close();
         }
     }
 }
@@ -160,6 +234,8 @@ impl View {
                     (editor.can_undo(), "↩ Deshacer", Command::Undo),
                     (editor.can_redo(), "↪ Rehacer", Command::Redo),
                     (true, "Seleccionar todo", Command::SelectAll),
+                    (true, "Pegar", Command::AskPaste(true)),
+                    (true, "Pegar sin formato", Command::AskPaste(false)),
                 ] {
                     if ui.add_enabled(enabled, Button::new(label)).clicked() {
                         out.push(command);

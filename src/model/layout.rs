@@ -6,6 +6,7 @@ use super::fonts::{self, Glyph, face, shape};
 use super::format::{Align, Format};
 use super::list::Numbering;
 use super::picture::Picture;
+use super::stops::{Kind, Leader, Stop};
 use super::table::{Cell, WHOLE};
 use super::text::{
     Char, LINE_BREAK, PAGE_NUMBER, Paragraph, Position, Script, Style, Text, is_field,
@@ -69,6 +70,8 @@ pub struct Line {
     /// La viñeta o el número, en el primer renglón de un párrafo de una lista.
     pub label: Option<Piece>,
     pub pieces: Vec<Piece>,
+    /// Los puntos o las rayas que rellenan las tabulaciones. No son letras del texto.
+    pub leaders: Vec<Piece>,
     /// Medidas de su letra más alta. Todas se apoyan en la misma línea de base.
     pub extent: Extent,
     /// Alto total, con el interlineado, y qué parte queda sobre la línea de base.
@@ -83,6 +86,11 @@ pub struct Line {
 }
 
 impl Line {
+    /// Todo lo que lleva dibujos o letras.
+    pub fn drawn(&self) -> impl Iterator<Item = &Piece> {
+        self.label.iter().chain(&self.leaders).chain(&self.pieces)
+    }
+
     /// Último lugar en el que se ve el cursor. El que sigue ya es del renglón de abajo.
     pub fn last_offset(&self) -> usize {
         if self.last {
@@ -467,6 +475,19 @@ impl Layout {
         self.rows.iter().filter(move |r| r.page == page)
     }
 
+    /// Dónde empieza el lugar de un párrafo, desde el margen, y su ancho: todo el del texto o el
+    /// de su celda.
+    pub fn column(&self, paragraph: usize) -> (f32, f32) {
+        let cell = self.paragraphs[paragraph].cell;
+        match (cell, self.row_of(paragraph)) {
+            (Some(cell), Some(row)) => {
+                let left = row.edges[usize::from(cell.column)] + insets(cell).0;
+                (left, cell_frame(&self.frame, Some(cell)).width)
+            }
+            _ => (0.0, self.frame.width),
+        }
+    }
+
     /// La fila en la que está un párrafo, si es de una tabla.
     fn row_of(&self, paragraph: usize) -> Option<&Row> {
         self.paragraphs[paragraph].cell?;
@@ -751,9 +772,42 @@ fn piece(chars: &[Char], fields: (usize, usize), widths: &mut Vec<f32>) -> Piece
     }
 }
 
-/// Lo que avanza una tabulación que empieza en `x`, desde la sangría izquierda.
-fn tab(x: f32) -> f32 {
-    ((x + SLACK) / TAB).floor() * TAB + TAB - x
+/// Hasta dónde llega la parte entera de un número, o todo si no tiene decimales: `chars` es lo
+/// que sigue a una tabulación decimal.
+fn whole_part(chars: &[Char]) -> usize {
+    let is_digit = |i: usize| chars.get(i).is_some_and(|c| c.ch.is_ascii_digit());
+    let is_point = |i: usize| matches!(chars[i].ch, ',' | '.') && is_digit(i + 1);
+    // El primer número que haya.
+    let Some(start) = (0..chars.len()).find(|i| is_digit(*i) || is_point(*i)) else {
+        return chars.len();
+    };
+    let inside = (start..chars.len()).take_while(|i| is_digit(*i) || is_point(*i));
+    let end = start + inside.count();
+    match (start..end).rev().find(|i| is_point(*i)) {
+        // «1.234» son mil doscientos treinta y cuatro, y no uno y pico.
+        Some(point) if chars[point].ch == '.' && end - point == 4 => end,
+        Some(point) => point,
+        None => end,
+    }
+}
+
+/// Los puntos o las rayas que rellenan una tabulación. Quedan alineados de un renglón a otro.
+fn fill(leader: Leader, style: Style, from: f32, to: f32) -> Option<Piece> {
+    let char = Char::new(leader.char()?, style);
+    let step = piece(&[char], (0, 0), &mut Vec::new()).width;
+    if step <= 0.0 {
+        return None;
+    }
+    let first = ((from + step * 0.5) / step).ceil();
+    let count = ((to - step * 0.5) / step).floor() - first;
+    if count < 1.0 {
+        return None;
+    }
+    let chars = vec![char; count as usize];
+    Some(Piece {
+        x: first * step,
+        ..piece(&chars, (0, 0), &mut Vec::new())
+    })
 }
 
 /// Lo que separa al texto de los bordes de su celda: izquierda, derecha, arriba y abajo. Cada
@@ -911,7 +965,7 @@ fn place_label(paragraph: &Paragraph, text: &str, room: &mut Room) -> Piece {
     room.first = if end < room.left {
         room.left
     } else {
-        end + tab(end - room.left)
+        room.next_stop(end).0
     };
     label
 }
@@ -922,6 +976,7 @@ struct Room {
     first: f32,
     left: f32,
     right: f32,
+    stops: &'static [Stop],
 }
 
 impl Room {
@@ -937,7 +992,52 @@ impl Room {
             first,
             left,
             right: right.clamp(first.max(left) + MIN_WIDTH, most),
+            stops: format.stops.all(),
         }
+    }
+
+    /// La tabulación que sigue a `x`: dónde está, y cómo es.
+    fn next_stop(&self, x: f32) -> (f32, Kind, Leader) {
+        let place = |stop: &Stop| match stop.kind {
+            Kind::Left => stop.at.points(),
+            // Lo que termina en el margen, o un poco después, termina en el margen.
+            _ => stop.at.points().min(self.right),
+        };
+        let own = self.stops.iter().filter(|s| place(s) <= self.right + SLACK);
+        let last = own.clone().map(place).next_back();
+        let own = own.clone().find(|s| place(s) > x + SLACK);
+        let common = |at| (at, Kind::Left, Leader::None);
+        match own {
+            // La sangría hace de tabulación para el primer renglón, si empieza antes.
+            Some(own) if x + SLACK < self.left && self.left < place(own) => common(self.left),
+            Some(own) => (place(own), own.kind, own.leader),
+            None => {
+                let from = last.map_or(x, |last| last.max(x)) - self.left;
+                common(self.left + ((from + SLACK) / TAB).floor() * TAB + TAB)
+            }
+        }
+    }
+
+    /// Cuánto avanza una tabulación que empieza en `x`, según lo que viene después.
+    fn tab(&self, x: f32, after: &[Char], widths: &[f32]) -> f32 {
+        let (at, kind, _) = self.next_stop(x);
+        let start = if kind == Kind::Left {
+            at
+        } else {
+            let ends = |c: &Char| matches!(c.ch, '\t' | LINE_BREAK);
+            let count = after.iter().position(ends).unwrap_or(after.len());
+            let width: f32 = widths[..count].iter().sum();
+            let start = match kind {
+                Kind::Left | Kind::Right => at - width,
+                Kind::Center => at - width / 2.0,
+                Kind::Decimal => {
+                    let whole = whole_part(&after[..count]);
+                    at - widths[..whole].iter().sum::<f32>()
+                }
+            };
+            start.min(self.right - width).max(x)
+        };
+        start - x
     }
 
     fn start(&self, line: usize) -> f32 {
@@ -999,7 +1099,8 @@ fn break_lines(
         }
         let ch = chars[i].ch;
         let width = if ch == '\t' {
-            tab(x - room.left)
+            widths[i] = room.tab(x, &chars[i + 1..], &widths[i + 1..]);
+            widths[i]
         } else {
             widths[i]
         };
@@ -1064,6 +1165,7 @@ fn break_lines(
             stops: Vec::with_capacity(range.len() + 1),
             label,
             pieces: Vec::new(),
+            leaders: Vec::new(),
             last: n + 1 == count,
             range: range.clone(),
             extent,
@@ -1075,15 +1177,14 @@ fn break_lines(
         line.stops.push(x);
         let mut add = |mut piece: Piece, widths: &[f32]| {
             if piece.text == "\t" {
-                piece.width = tab(x - room.left);
+                piece.width = widths[0];
+                let leader = room.next_stop(x).2;
+                let filled = fill(leader, piece.style, x, x + piece.width);
+                line.leaders.extend(filled);
             }
             piece.x = x;
             for width in widths {
-                line.stops.push(if piece.text == "\t" {
-                    x + piece.width
-                } else {
-                    line.stops[line.stops.len() - 1] + width
-                });
+                line.stops.push(line.stops[line.stops.len() - 1] + width);
             }
             x += piece.width;
             line.pieces.push(piece);
@@ -1162,7 +1263,8 @@ fn arrange(line: &mut Line, align: Align) {
 }
 
 fn shift(line: &mut Line, distance: f32) {
-    for piece in line.label.iter_mut().chain(&mut line.pieces) {
+    let marks = line.label.iter_mut().chain(&mut line.leaders);
+    for piece in marks.chain(&mut line.pieces) {
         piece.x += distance;
     }
     for stop in &mut line.stops {
@@ -1402,6 +1504,80 @@ mod tests {
             empty.baseline(Position::default()).x,
             PAGE_WIDTH / 2.0
         ));
+    }
+
+    #[test]
+    fn tabulaciones_puestas_a_mano() {
+        use crate::model::stops::Stops;
+        let near = |a: f32, b: f32| assert!((a - b).abs() < 0.05, "{a} {b}");
+        let cm = |cm: f32| cm * 72.0 / 2.54;
+        let stop = |at, kind, leader| Stop {
+            at: Length::from_cm(at),
+            kind,
+            leader,
+        };
+        let stops = Stops::new([
+            stop(2.0, Kind::Left, Leader::None),
+            stop(6.0, Kind::Center, Leader::None),
+            stop(10.0, Kind::Right, Leader::Dots),
+            stop(14.0, Kind::Decimal, Leader::None),
+        ]);
+        let lines = |text: &str, format: Format| {
+            let mut text = Text::plain(text, Style::default());
+            text.edit(|_, p| p.format = format);
+            let layout = Layout::new(&text, A4);
+            check(&text, &layout);
+            layout.paragraphs.into_iter().next().unwrap().lines
+        };
+        let format = Format {
+            stops,
+            ..Format::default()
+        };
+        let line = &lines("a\tb\tcasa\tfin\t1.234,56 kg\tz", format)[0];
+        near(line.x(2), cm(2.0));
+        near((line.x(4) + line.x(8)) / 2.0, cm(6.0));
+        near(line.x(12), cm(10.0));
+        near(line.x(18), cm(14.0));
+        // Después de la última siguen las comunes, y siempre queda lugar.
+        near((line.x(25) / TAB).round() * TAB, line.x(25));
+        assert!(line.x(25) > line.x(24));
+        // Los puntos van en el hueco, alineados de un renglón a otro.
+        let [dots] = &line.leaders[..] else {
+            panic!("{:?}", line.leaders);
+        };
+        assert!(dots.x >= line.x(8) && dots.x + dots.width <= line.x(9) + 0.1);
+        let step = dots.width / dots.text.len() as f32;
+        near((dots.x / step).round() * step, dots.x);
+        // Los que no tienen coma terminan donde los otros la tienen.
+        for (text, end) in [
+            ("\t\t\t\t1.234", 9),
+            ("\t\t\t\t15 kg", 6),
+            ("\t\t\t\tab", 6),
+        ] {
+            near(lines(text, format)[0].x(end), cm(14.0));
+        }
+        // Lo que no entra empuja, sin pisar lo anterior.
+        let phrase = "una frase bastante más larga que esos seis centímetros";
+        let end = phrase.chars().count();
+        let long = &lines(&format!("{phrase}\tx"), format)[0];
+        assert!(long.x(end) > cm(6.0) && long.x(end + 1) >= long.x(end));
+        near(long.x(end + 2), cm(10.0));
+        // Una a la derecha pasada del margen termina en el margen.
+        let far = Format {
+            stops: Stops::new([stop(30.0, Kind::Right, Leader::Line)]),
+            ..Format::default()
+        };
+        let far = &lines("a\t12", far);
+        assert_eq!(far.len(), 1);
+        near(far[0].x(4), TEXT_WIDTH);
+        // Con el primer renglón salido, la sangría cuenta como una más.
+        let hanging = Format {
+            left: Length::from_cm(1.5),
+            first: Length::from_cm(-1.5),
+            stops,
+            ..Format::default()
+        };
+        near(lines("a\tb", hanging)[0].x(2), cm(1.5));
     }
 
     #[test]

@@ -9,11 +9,13 @@ pub mod file;
 pub mod fonts;
 pub mod format;
 mod history;
+pub mod html;
 pub mod import;
 pub mod layout;
 pub mod list;
 pub mod odt;
 pub mod page;
+pub mod pasting;
 pub mod pdf;
 pub mod picture;
 pub mod preferences;
@@ -22,11 +24,14 @@ pub mod recovery;
 pub mod role;
 pub mod search;
 pub mod spelling;
+pub mod stops;
+pub mod symbols;
 pub mod table;
 pub mod tabs;
 pub mod text;
 pub mod themes;
 
+use editor::Brush;
 use eframe::egui::Id;
 use page::Part;
 use preferences::Preferences;
@@ -76,6 +81,10 @@ pub struct Model {
     /// El documento a la vista tiene su copia de recuperación al día.
     pub copied: bool,
     pub search: Search,
+    /// El aspecto que se está copiando, y si sirve para más de una vez.
+    pub brush: Option<(Brush, bool)>,
+    /// Está abierto el panel de los símbolos.
+    pub symbols: bool,
     /// Está abierta la barra para corregir la ortografía.
     pub reviewing: bool,
     /// Lo que se está componiendo con el teclado del sistema (por ejemplo, un acento que
@@ -96,6 +105,8 @@ impl Model {
             printing: None,
             copied: false,
             search: Search::default(),
+            brush: None,
+            symbols: false,
             reviewing: false,
             composing: String::new(),
         }

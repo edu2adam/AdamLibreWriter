@@ -1067,3 +1067,77 @@ fn re_pág_siempre_avanza() {
         assert!(steps <= 121);
     }
 }
+
+#[test]
+fn pincel() {
+    use crate::model::list::Marker;
+    let mut e = Editor::new(Text::plain(
+        "uno dos\n\ntres cuatro\ncinco",
+        Style::default(),
+    ));
+    e.select(Position::new(0, 0)..Position::new(0, 3));
+    e.toggle(Attribute::Bold);
+    e.reformat(Reformat::Align(Align::Center), false);
+    let align = |e: &Editor| -> Vec<Align> {
+        e.text()
+            .paragraphs()
+            .iter()
+            .map(|p| p.format.align)
+            .collect()
+    };
+    let bold = |e: &Editor| -> String {
+        let chars = e.text().chars();
+        chars.filter(|c| c.style.bold).map(|c| c.ch).collect()
+    };
+    let (left, center) = (Align::Left, Align::Center);
+    // De una palabra, solo las letras. El cursor se queda donde estaba.
+    let brush = e.pick_brush();
+    e.place(Position::new(2, 7), false);
+    e.apply_brush(brush);
+    assert_eq!(
+        (bold(&e).as_str(), align(&e)),
+        ("unocuatro", vec![center, left, left, left])
+    );
+    assert_eq!(
+        (e.cursor(), e.has_selection()),
+        (Position::new(2, 7), false)
+    );
+    e.undo();
+    assert_eq!(bold(&e), "uno");
+    // De un párrafo entero, también lo del párrafo, menos lo que depende del lugar.
+    e.select(Position::new(0, 0)..Position::new(0, 7));
+    e.toggle(Attribute::Italic);
+    e.toggle_list(Marker::BULLETS[0]);
+    let brush = e.pick_brush();
+    e.place(Position::new(3, 2), false);
+    e.reformat(Reformat::PageBreak(true), false);
+    e.apply_brush(brush);
+    let last = &e.text().paragraphs()[3];
+    assert!(last.format.page_break && last.format.list.is_some());
+    assert_eq!(align(&e), [center, left, left, center]);
+    assert_eq!(bold(&e), "unocinco");
+    // A una parte de un párrafo, solo las letras; a varios, todo.
+    e.select(Position::new(2, 0)..Position::new(2, 4));
+    e.apply_brush(brush);
+    assert_eq!((bold(&e).as_str(), align(&e)[2]), ("unotrescinco", left));
+    e.select(Position::new(1, 0)..Position::new(2, 4));
+    e.apply_brush(brush);
+    assert_eq!(align(&e), [center; 4]);
+    assert!(e.text().paragraphs()[1].mark.bold);
+    // Sin nada seleccionado, un párrafo con una sola clase de letras cuenta entero.
+    let mut e = Editor::new(Text::plain("a b\nc d", Style::default()));
+    e.reformat(Reformat::Align(center), false);
+    let brush = e.pick_brush();
+    e.place(Position::new(1, 0), false);
+    e.apply_brush(brush);
+    assert_eq!(align(&e), [center, center]);
+    // En un lugar vacío, es para lo que se escriba.
+    e.select(Position::new(0, 0)..Position::new(0, 1));
+    e.toggle(Attribute::Bold);
+    let brush = e.pick_brush();
+    e.place(e.text().end(), false);
+    e.insert("  ");
+    e.apply_brush(brush);
+    e.insert("x");
+    assert_eq!(bold(&e), "ax");
+}

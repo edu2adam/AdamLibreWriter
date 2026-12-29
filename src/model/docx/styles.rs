@@ -8,6 +8,7 @@ use crate::model::fonts::Family;
 use crate::model::format::{Align, Format, Length, SPACING};
 use crate::model::role::Role;
 use crate::model::spelling::Language;
+use crate::model::stops::{Kind, Leader, Stop, Stops};
 use crate::model::text::{Script, Size, Style};
 use std::collections::HashMap;
 
@@ -43,8 +44,8 @@ pub(super) struct Definition {
     pub number: Option<String>,
     pub level: Option<u8>,
     pub role: Option<Role>,
-    /// Tiene tabulaciones propias.
-    pub tabs: bool,
+    /// Tabulaciones que agrega o que quita (`None`) en cada lugar.
+    pub stops: Vec<(Length, Option<Stop>)>,
     // De una tabla.
     pub borders: Option<bool>,
     /// Tiene algo que este programa no maneja.
@@ -64,7 +65,11 @@ impl Definition {
             capitals, language, align, spacing, before, after, left, right, first, page_break,
             contextual, number, level, role, borders
         );
-        self.tabs |= base.tabs;
+        for (at, stop) in &base.stops {
+            if self.stops.iter().all(|(own, _)| own != at) {
+                self.stops.push((*at, *stop));
+            }
+        }
         self.lossy |= base.lossy;
     }
 
@@ -96,6 +101,7 @@ impl Definition {
             right: self.right.unwrap_or_default(),
             first: self.first.unwrap_or_default(),
             page_break: self.page_break.unwrap_or(false),
+            stops: Stops::new(self.stops.iter().filter_map(|(_, stop)| *stop)),
             ..Format::default()
         }
     }
@@ -242,9 +248,33 @@ pub(super) fn read_paragraph(node: &Node) -> Definition {
         result.level = number.value("w:ilvl").and_then(|l| l.parse().ok());
     }
     if let Some(tabs) = node.child("w:tabs") {
-        result.tabs = tabs
-            .all("w:tab")
-            .any(|t| t.attribute("w:val") != Some("clear"));
+        for tab in tabs.all("w:tab") {
+            let Some(at) = tab.attribute("w:pos").and_then(measure) else {
+                continue;
+            };
+            let kind = match tab.attribute("w:val") {
+                Some("clear") => {
+                    result.stops.push((at, None));
+                    continue;
+                }
+                // Una línea vertical, que no detiene al texto.
+                Some("bar") => {
+                    result.lossy = true;
+                    continue;
+                }
+                Some("center") => Kind::Center,
+                Some("right" | "end") => Kind::Right,
+                Some("decimal") => Kind::Decimal,
+                _ => Kind::Left,
+            };
+            let leader = match tab.attribute("w:leader") {
+                Some("dot" | "middleDot") => Leader::Dots,
+                Some("hyphen") => Leader::Dashes,
+                Some("underscore" | "heavy") => Leader::Line,
+                _ => Leader::None,
+            };
+            result.stops.push((at, Some(Stop { at, kind, leader })));
+        }
     }
     let borders = node
         .child("w:pBdr")

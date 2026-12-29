@@ -64,7 +64,7 @@ impl Drawing {
         for (_, line, left, top) in layout.page_lines(page) {
             let baseline = top + line.above;
             self.add_bars(&line.highlights(), left, baseline);
-            for piece in line.label.iter().chain(&line.pieces) {
+            for piece in line.drawn() {
                 if let Some(picture) = piece.picture {
                     let corner = (left + piece.x, baseline - picture.height.points());
                     self.marks.push(Mark::Picture { picture, corner });

@@ -3,6 +3,7 @@
 
 use super::letters::family;
 use super::role_menu::role_menu;
+use super::toolbar::brush_button;
 use super::{View, icons};
 use crate::controller::{Command, Commands};
 use crate::model::Model;
@@ -21,6 +22,7 @@ impl View {
         ui: &mut egui::Ui,
         model: &Model,
         document: &OpenDocument,
+        narrow: bool,
         out: &mut Commands,
     ) {
         // Todos del mismo alto, para que queden alineados aunque la letra sea más grande.
@@ -32,6 +34,9 @@ impl View {
             self.size_controls(ui, document, out);
             ui.separator();
             attributes(ui, document, out);
+            if narrow {
+                brush_button(ui, model, out);
+            }
             clear_button(ui, out);
             ui.separator();
             self.color_controls(ui, model, document, out);

@@ -385,9 +385,6 @@ impl<'a> Reader<'a> {
         self.pieces = vec![Vec::new()];
         self.runs(node, &result);
         let mut pieces = std::mem::take(&mut self.pieces);
-        if result.tabs && pieces.iter().flatten().any(|c| c.ch == '\t') {
-            self.lost.insert(Lost::Formatting);
-        }
         let mark = properties.child("w:rPr").map(|p| self.letters(p));
         let mark = mark.unwrap_or_default();
         let mark = with_base(mark, &result).style();
